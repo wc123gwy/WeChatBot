@@ -13,15 +13,33 @@ static void check(bool value,const char* name) {
 #include "fixture-article.inc"
 #include "fixture-profile52.inc"
 #include "fixture-profile53.inc"
+static void check_profile42111() {
+    const auto saved=core_profile_id; core_profile_id=15;
+    check(core_rva(0x51420)==0x29160,"profile42111 settings config");
+    check(core_rva(0x2ba5330)==0x2bb07f0,"profile42111 download task");
+    check(core_rva(0x5240720)==0x53eb580,"profile42111 image factory");
+    check(core_rva(0x8e53588)==0x91e0778,"profile42111 text vtable");
+    check(core_rva(0x74ab89c)==0x7721078,"profile42111 allocation");
+    check(core_rva(0x74ab8e0)==0x77210bc,"profile42111 deallocation");
+    check(core_rva(0xdeadbeef)==0,"profile42111 unknown address rejected");
+    check(core_operation_supported(3)&&core_operation_supported(4)&&core_operation_supported(49),"profile42111 messaging operations");
+    check(core_operation_supported(50)&&core_operation_supported(53)&&core_operation_supported(56)&&core_operation_supported(60)&&core_operation_supported(62),"profile42111 moments publishing operations");
+    check(core_operation_supported(57)&&core_operation_supported(70)&&core_operation_supported(71)&&!core_operation_supported(69),"profile42111 favorites, settings and unsupported feature gates");
+    check(core_operation_supported(58)&&core_operation_supported(59),"profile42111 moments interaction operations");
+    check(core_rva(0x2ff76c0)==0x30046f0&&core_rva(0x2ff9090)==0x30060c0,"profile42111 like and comment entries");
+    check(core_rva(0x2ffb740)==0x3008690,"profile42111 moments delete entry");
+    core_profile_id=saved;
+}
 int main(int argc,char**) {
     if(argc>1) return 0; // Owned short-lived controller for orphan recovery tests.
     check_articles();
     check_profile52();
     check_profile53();
+    check_profile42111();
     for(const auto& build:core_builds){
         check(core_select_build(build.bytes,build.sha256,build.timestamp,build.image_size),"settings build exact selection");
         check(core_settings_mask==build.settings_mask,"settings feature selected independently");
-        check((build.settings_mask==7)==(build.id==5||build.id==14||(build.sha256[0]==0x10&&build.sha256[1]==0xf8)),"settings research and verified images explicitly selected");
+        check((build.settings_mask==7)==(build.id==5||build.id==14||build.id==15||(build.sha256[0]==0x10&&build.sha256[1]==0xf8)),"settings research and verified images explicitly selected");
     }
     core_profile_id=0;core_settings_mask=0;
     check(native_settings::validate()==ERROR_NOT_SUPPORTED,"unknown settings build refused");

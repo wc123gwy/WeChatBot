@@ -30,7 +30,7 @@ static void long_text_probe_on_task(const SendLease* lease) {
         if(!object||!message.control||*reinterpret_cast<uintptr_t*>(object)!=core_address(core_base,0x8e53588))__leave;
         if(lease->members[0]){MentionScope scope{lease->members,false};apply_mention(&message,&scope);}
         auto target=reinterpret_cast<SmallString*>(object+0xb0);
-        auto body=reinterpret_cast<SmallString*>(object+0x758);
+        auto body=reinterpret_cast<SmallString*>(object+(core_profile_id==15?0x6e8:0x758));
         if(!set_native_string(target,p.target)||!set_native_body(body,lease->body)||!native_text_equals(target,p.target)||!native_text_equals(body,lease->body))__leave;
         if(!closing&&uint64_t(std::time(nullptr))<p.deadline&&same_account(p.account)&&target_allowed(p))evidence=16;
     } __except(record_exception(GetExceptionInformation(),&report)) {}

@@ -68,6 +68,14 @@ pub struct RunItem {
 fn conflict() -> AppError {
     AppError::new("DOCUMENT_CONFLICT", "计划已更新，请刷新后重试")
 }
+fn same_export_scope(a: &ExportPlanSpec, b: &ExportPlanSpec) -> bool {
+    a.source_capture == b.source_capture
+        && a.options.filter == b.options.filter
+        && a.lookback_seconds == b.lookback_seconds
+        && a.since_last_success == b.since_last_success
+        && a.refresh_source == b.refresh_source
+}
+
 fn running(state: &str) -> bool {
     matches!(state, "queued" | "reading" | "exporting")
 }
@@ -198,12 +206,7 @@ impl Application {
             )
         };
         // An incremental watermark belongs to a particular source and conversation scope.
-        if plan.spec.source_capture != spec.source_capture
-            || plan.spec.options.filter != spec.options.filter
-            || plan.spec.lookback_seconds != spec.lookback_seconds
-            || plan.spec.since_last_success != spec.since_last_success
-            || plan.spec.refresh_source != spec.refresh_source
-        {
+        if !same_export_scope(&plan.spec, &spec) {
             plan.last_success_until = None;
         }
         plan.spec = spec;
@@ -435,7 +438,10 @@ impl Application {
             plan.active_run = None;
             if item.run.state == "succeeded" {
                 plan.success_count += 1;
-                plan.last_success_until = Some(item.run.until);
+                if same_export_scope(&plan.spec, &item.run.spec) {
+                    plan.last_success_until = Some(plan.last_success_until
+                        .map_or(item.run.until, |until| until.max(item.run.until)));
+                }
             }
             let result = self.repository.library_save(
                 &[

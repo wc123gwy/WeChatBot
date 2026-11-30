@@ -80,8 +80,9 @@ static bool fingerprint_anchors(unsigned action) {
     if (action == 5) action=2;
     if (action < 1 || action > 4) return false;
     const uintptr_t entry = action == 1 ? 0x30640f0 : action == 2 ? 0x3065ac0 : action == 3 ? 0x2ff8bc0 : 0x2ffb740;
-    const unsigned char* prefix = action == 1 ? like : action == 2 ? comment : action == 3 ? unlike : remove;
-    return core_base && (core_profile_id==1 || (core_profile_id==5||core_profile_id==14)) &&
+    static const unsigned char comment15[16] = {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x53,0x48,0x81,0xec,0xf8};
+    const unsigned char* prefix = action == 1 ? like : action == 2 ? (core_profile_id==15?comment15:comment) : action == 3 ? unlike : remove;
+    return core_base && (core_profile_id==1 || (core_profile_id==5||core_profile_id==14) || core_profile_id==15) &&
         std::memcmp(reinterpret_cast<const void*>(interaction_address(core_base, entry)), prefix, 16) == 0 &&
         std::memcmp(reinterpret_cast<const void*>(interaction_address(core_base, 0x43b1800)), validate, 16) == 0;
 }

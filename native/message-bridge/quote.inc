@@ -75,7 +75,7 @@ static void quote_on_task(const QuoteLease* lease,SendLease* send) {
         if(!manager.object||!set_native_string(&target,p.target))__leave;
         stage=81;
         reinterpret_cast<Query>(core_address(core_base,0x17c5260))(manager.object,content,&target,p.message_id,0);
-        content_ready=content[0x2e8]==1;
+        content_ready=content[core_profile_id==15?0x2b8:0x2e8]==1;
         if(!content_ready)__leave;
         stage=82;
         if(*reinterpret_cast<uintptr_t*>(content)!=core_address(core_base,0x8d9f958))__leave;
@@ -96,7 +96,7 @@ static void quote_on_task(const QuoteLease* lease,SendLease* send) {
         if(!object||!quote.prepared.control||*reinterpret_cast<uintptr_t*>(object)!=core_address(core_base,0x8e53588)||
            *reinterpret_cast<uint64_t*>(object+0x118)!=((57ull<<32)|49)||
            *reinterpret_cast<uint64_t*>(object+0x300)!=p.message_id||
-           !native_text_equals(reinterpret_cast<SmallString*>(object+0x758),lease->body)||
+           !native_text_equals(reinterpret_cast<SmallString*>(object+(core_profile_id==15?0x6e8:0x758)),lease->body)||
            !set_native_string(reinterpret_cast<SmallString*>(object+0xb0),p.target))__leave;
         stage=87;
         if(!closing&&uint64_t(std::time(nullptr))<p.deadline&&same_account(p.account)&&target_allowed(p)){

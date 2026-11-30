@@ -34,6 +34,18 @@ pub struct SqliteRepository {
 }
 
 impl SqliteRepository {
+    pub fn has_active_update_tasks(&self) -> AppResult<bool> {
+        let now = Utc::now().timestamp();
+        self.connection()?.query_row(
+            "SELECT EXISTS(SELECT 1 FROM operations WHERE state IN ('queued','preparing','submitting'))
+              OR EXISTS(SELECT 1 FROM send_outbox o WHERE o.state='submitting')
+              OR EXISTS(SELECT 1 FROM send_outbox o LEFT JOIN send_schedules s ON s.outbox_id=o.id
+                WHERE o.state='queued' AND o.approval_expires_at>?1 AND json_extract(o.metadata,'$.expires_at')>?1
+                  AND (s.scheduled_at IS NULL OR s.scheduled_at<=?1))",
+            [now], |row| row.get(0),
+        ).map_err(|_| AppError::internal())
+    }
+
     pub fn open(path: &Path) -> AppResult<Self> {
         let connection = Connection::open(path).map_err(|_| AppError::internal())?;
         connection
@@ -80,6 +92,7 @@ impl SqliteRepository {
             include_str!("../migrations/0020.sql"),
             include_str!("../migrations/0021.sql"),
             include_str!("../migrations/0022.sql"),
+            include_str!("../migrations/0023.sql"),
         ];
         if version < 0 || version as usize > migrations.len() {
             return Err(AppError::new(
@@ -127,7 +140,21 @@ impl Repository for SqliteRepository {
         documents: &[werc_domain::library::ProtectedDocument],
         connection: Option<&werc_domain::library::DocumentConnection>,
     ) -> AppResult<()> {
-        self.library_save_store(documents, connection)
+        self.library_save_store(documents, connection, &[])
+    }
+    fn backfill_digests(&self, account: &str, ids: &[String]) -> AppResult<std::collections::HashMap<String, String>> {
+        let c = self.connection()?;
+        let mut query = c.prepare_cached("SELECT content_digest FROM backfill_seen WHERE account_id=?1 AND row_id=?2").map_err(|_| AppError::internal())?;
+        let mut existing = std::collections::HashMap::new();
+        for id in ids {
+            if let Some(digest) = query.query_row(params![account, id], |row| row.get(0)).optional().map_err(|_| AppError::internal())? {
+                existing.insert(id.clone(), digest);
+            }
+        }
+        Ok(existing)
+    }
+    fn save_backfill(&self, documents: &[werc_domain::library::ProtectedDocument], connection: &werc_domain::library::DocumentConnection, seen: &[(String, String)]) -> AppResult<()> {
+        self.library_save_store(documents, Some(connection), seen)
     }
     fn library_get(
         &self,
@@ -462,15 +489,19 @@ impl Repository for SqliteRepository {
         self.send_receipt_store(account, id)
     }
     fn cancel_send(&self, account: &str, id: &str) -> AppResult<werc_domain::outbox::SendStatus> {
-        self.cancel_send_store(account, id)
+        self.cancel_send_store(account, id, None)
+    }
+    fn fail_send(&self, account: &str, id: &str, code: &str) -> AppResult<werc_domain::outbox::SendStatus> {
+        self.cancel_send_store(account, id, Some(code))
     }
     fn mark_send_unknown(
         &self,
         account: &str,
         id: &str,
         attempt: &str,
+        code: &str,
     ) -> AppResult<werc_domain::outbox::SendStatus> {
-        self.mark_send_unknown_store(account, id, attempt)
+        self.mark_send_unknown_store(account, id, attempt, code)
     }
     fn recover_sends(&self) -> AppResult<usize> {
         self.recover_sends_store()

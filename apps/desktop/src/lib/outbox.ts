@@ -8,7 +8,7 @@ export type SendState = 'awaiting_approval' | 'queued' | 'submitting' | 'unknown
 export interface SendStatus {
   metadata: { schema_version?:number; id: string; account_id: string; creator_id: string; request_digest: string; context_digest: string; connection_revision: number; expires_at: number; created_at: number };
   scheduled_at?: number | null;
-  state: SendState; approval_expires_at: number | null; attempt_id: string | null; evidence: string | null; updated_at: number;
+  state: SendState; approval_expires_at: number | null; attempt_id: string | null; evidence: string | null; updated_at: number; error_code?: string;
 }
 export interface EmoticonSendAsset {file:{asset_id:string;sha256:string;size:number;file_name:string};info:{width:number;height:number;duration_ms:number;frames:number}}
 export interface VideoSendAsset {file:{asset_id:string;sha256:string;size:number;file_name:string};info:{width:number;height:number;duration_ms:number;audio:boolean}}

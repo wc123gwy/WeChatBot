@@ -38,6 +38,8 @@ pub trait Repository: Send + Sync {
     ) -> AppResult<()> {
         Err(AppError::new("LIBRARY_UNAVAILABLE", "资料存储未装配"))
     }
+    fn backfill_digests(&self, account: &str, ids: &[String]) -> AppResult<std::collections::HashMap<String, String>>;
+    fn save_backfill(&self, documents: &[werc_domain::library::ProtectedDocument], connection: &werc_domain::library::DocumentConnection, seen: &[(String, String)]) -> AppResult<()>;
     fn library_get(
         &self,
         _account: &str,
@@ -257,11 +259,13 @@ pub trait Repository: Send + Sync {
     ) -> AppResult<werc_domain::outbox::SendStatus>;
     fn send_receipt(&self, account: &str, id: &str) -> AppResult<Option<Vec<u8>>>;
     fn cancel_send(&self, account: &str, id: &str) -> AppResult<werc_domain::outbox::SendStatus>;
+    fn fail_send(&self, account: &str, id: &str, code: &str) -> AppResult<werc_domain::outbox::SendStatus>;
     fn mark_send_unknown(
         &self,
         account: &str,
         id: &str,
         attempt: &str,
+        code: &str,
     ) -> AppResult<werc_domain::outbox::SendStatus>;
     fn recover_sends(&self) -> AppResult<usize>;
     fn projection(

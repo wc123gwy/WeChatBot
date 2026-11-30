@@ -79,7 +79,7 @@ static void emoticon_on_task(const FileLease* lease){
         using Probe=GifNativeProbe*(__fastcall*)(GifNativeProbe*,const ImageWideString*);
         probe_initialized=true;reinterpret_cast<Probe>(core_address(core_base,0x5309c0))(&info,&prepared);
         if(!info.valid || info.width!=(p.dropped&0xffff) || info.height!=(p.dropped>>16) || !file_live(p))__leave;
-        *reinterpret_cast<uint64_t*>(object+0x778)=uint64_t(info.width)|(uint64_t(info.height)<<32);
+        *reinterpret_cast<uint64_t*>(object+(core_profile_id==15?0x708:0x778))=uint64_t(info.width)|(uint64_t(info.height)<<32);
         if(lease->probe){evidence=14;__leave;}
         SharedMessage transferred=message;
         _InterlockedIncrement(reinterpret_cast<volatile LONG*>(static_cast<unsigned char*>(message.control)+8));

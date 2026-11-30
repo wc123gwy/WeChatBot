@@ -877,6 +877,29 @@ fn export_plan_failure_cancel_resume_and_success_watermark_are_durable() {
     assert!(app.resume_export_run_local(&f.account, &second.id).is_err());
 }
 #[test]
+fn resumed_export_does_not_advance_watermark_of_edited_scope() {
+    use werc_application::export_plans::ExportArtifact;
+    let f = Fixture::new();
+    let capture = complete(&f);
+    let mut spec = plan_spec(&capture.id);
+    spec.formats = vec!["html".into()];
+    let plan = f.app.save_export_plan_local(&f.account, None, 0, spec.clone()).unwrap();
+    let old = f.app.begin_export_run_local(&f.account, &plan.id, true).unwrap();
+    f.app.finish_export_run_local(&f.account, &old.id, "failed", None).unwrap();
+    let plan = f.app.export_plans_local(&f.account, None).unwrap().0.remove(0);
+    spec.lookback_seconds = Some(172800);
+    f.app.save_export_plan_local(&f.account, Some(&plan.id), plan.revision, spec).unwrap();
+    f.app.resume_export_run_local(&f.account, &old.id).unwrap();
+    f.app.export_run_phase_local(&f.account, &old.id, "exporting").unwrap();
+    f.app.record_export_artifact_local(&f.account, &old.id, ExportArtifact {
+        format: "html".into(), path: "owned.html".into(), sha256: "a".repeat(64), size: 1, rows: 1, published: true,
+    }).unwrap();
+    f.app.finish_export_run_local(&f.account, &old.id, "succeeded", None).unwrap();
+    let plan = f.app.export_plans_local(&f.account, None).unwrap().0.remove(0);
+    assert_eq!(plan.plan.last_success_until, None);
+}
+
+#[test]
 fn export_plan_validates_paths_ranges_and_capture_forks_resume_without_parent_view() {
     let f = Fixture::new();
     let capture = complete(&f);

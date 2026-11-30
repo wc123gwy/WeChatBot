@@ -13,7 +13,7 @@ fn v21_settings_upgrade_preserves_wal_and_creates_one_verified_backup() {
     assert_eq!(repo.accounts().unwrap()[0].label, "settings WAL fixture");
     assert_eq!(
         old.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(),
-        22
+        23
     );
     assert!(repo.page_settings_changes("owned-v21", None, 20).unwrap().is_empty());
     let backups: Vec<_> = std::fs::read_dir(&root).unwrap().map(Result::unwrap)
@@ -74,6 +74,26 @@ fn pending_task_check_is_not_truncated_by_completed_history() {
 }
 
 #[test]
+fn update_waits_for_due_and_submitting_sends_but_not_future_schedules() {
+    let repo = SqliteRepository::in_memory().unwrap();
+    let account = repo.register_account("owned-update-timing").unwrap().id;
+    let now = Utc::now().timestamp();
+    {
+        let c = repo.connection().unwrap();
+        c.execute("INSERT INTO send_outbox(id,account_id,creator_id,idempotency_digest,metadata,state,wrapped_key,nonce,ciphertext,approval_expires_at,updated_at) VALUES('owned-timed',?1,'desktop','owned',?2,'queued',x'00',x'00',x'00',?3,?4)", params![account, serde_json::json!({"expires_at": now + 600}).to_string(), now + 300, now]).unwrap();
+        c.execute("INSERT INTO send_schedules VALUES('owned-timed',?1)", [now + 240]).unwrap();
+    }
+    assert!(!repo.has_active_update_tasks().unwrap());
+    assert!(repo.next_queued_send_store().unwrap().is_none());
+    repo.connection().unwrap().execute("UPDATE send_schedules SET scheduled_at=?1", [now - 1]).unwrap();
+    assert!(repo.has_active_update_tasks().unwrap());
+    repo.connection().unwrap().execute("UPDATE send_outbox SET approval_expires_at=?1", [now - 1]).unwrap();
+    assert!(!repo.has_active_update_tasks().unwrap());
+    repo.connection().unwrap().execute("UPDATE send_outbox SET state='submitting'", []).unwrap();
+    assert!(repo.has_active_update_tasks().unwrap());
+}
+
+#[test]
 fn v16_received_voice_upgrade_preserves_encrypted_recovery_and_creates_verified_backup() {
     let root = std::env::temp_dir().join(format!("werc-received-voice-upgrade-{}", Uuid::new_v4()));
     std::fs::create_dir(&root).unwrap();
@@ -98,7 +118,7 @@ fn v16_received_voice_upgrade_preserves_encrypted_recovery_and_creates_verified_
     assert_eq!(
         old.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        22
+        23
     );
     let backups: Vec<_> = std::fs::read_dir(&root)
         .unwrap()
@@ -167,7 +187,7 @@ fn v15_received_image_upgrade_preserves_encrypted_recovery_and_creates_verified_
     assert_eq!(
         old.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        22
+        23
     );
     let backups: Vec<_> = std::fs::read_dir(&root)
         .unwrap()
@@ -236,7 +256,7 @@ fn v14_file_upgrade_preserves_encrypted_recovery_and_creates_verified_backup() {
     assert_eq!(
         old.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        22
+        23
     );
     let backups: Vec<_> = std::fs::read_dir(&root)
         .unwrap()
@@ -305,7 +325,7 @@ fn v13_image_upgrade_preserves_encrypted_recovery_and_creates_verified_backup() 
     assert_eq!(
         old.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        22
+        23
     );
     let backups: Vec<_> = std::fs::read_dir(&root)
         .unwrap()
@@ -383,7 +403,7 @@ fn v12_recovery_upgrade_backs_up_wal_and_preserves_receive() {
     assert_eq!(
         old.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        22
+        23
     );
     assert!(upgraded.recovery_summaries(&account).unwrap().is_empty());
     let backups: Vec<_> = std::fs::read_dir(&root)
@@ -679,7 +699,7 @@ fn version_ten_upgrade_preserves_outbox_and_creates_verified_pre_v11_backup() {
     assert_eq!(
         c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        22
+        23
     );
     let saved: (String, Vec<u8>) = c
         .query_row(
@@ -789,7 +809,7 @@ fn version_nine_upgrade_preserves_wal_keys_current_scope_and_verifiable_backup()
             .unwrap()
             .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        22
+        23
     );
     drop(backup);
     drop(repo);
@@ -878,7 +898,7 @@ fn v17_received_file_upgrade_preserves_encrypted_recovery_and_creates_verified_b
     assert_eq!(
         old.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        22
+        23
     );
     let backups: Vec<_> = std::fs::read_dir(&root)
         .unwrap()
@@ -947,7 +967,7 @@ fn v18_received_video_upgrade_preserves_encrypted_recovery_and_creates_verified_
     assert_eq!(
         old.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        22
+        23
     );
     let backups: Vec<_> = std::fs::read_dir(&root)
         .unwrap()
@@ -1026,7 +1046,7 @@ fn real_v19_schema_upgrade_keeps_wal_records_and_creates_one_backup() {
     assert_eq!(
         old.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        22
+        23
     );
     let backups = std::fs::read_dir(&root)
         .unwrap()
@@ -1103,7 +1123,7 @@ fn v20_library_upgrade_preserves_committed_wal_and_creates_one_v21_backup() {
     assert_eq!(
         old.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        22
+        23
     );
     assert!(old.prepare("SELECT * FROM library_documents").is_ok());
     let backups = std::fs::read_dir(&root)

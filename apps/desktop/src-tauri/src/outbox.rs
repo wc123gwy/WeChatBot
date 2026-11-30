@@ -168,7 +168,12 @@ pub(super) async fn send_fixture(
                 true,
             )?;
             repository.start_send(&approved, &draft.metadata.id)?;
-            repository.mark_send_unknown(&account_id, &draft.metadata.id, &draft.metadata.id)
+            repository.mark_send_unknown(
+                &account_id,
+                &draft.metadata.id,
+                &draft.metadata.id,
+                "SYNTHETIC_ACK_LOST",
+            )
         } else {
             Ok(draft)
         }

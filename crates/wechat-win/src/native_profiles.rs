@@ -50,6 +50,12 @@ impl NativeProfile {
                         | NativeFeature::ArticleHistory
                 ),
                 11 => true,
+                15 => matches!(
+                    feature,
+                    NativeFeature::Messaging | NativeFeature::Quotes | NativeFeature::Mentions
+                        | NativeFeature::MomentsPublish | NativeFeature::FavoriteDownload
+                        | NativeFeature::MomentsActions | NativeFeature::MomentsReply
+                ),
                 _ => false,
             }
     }
@@ -163,6 +169,13 @@ pub const PROFILES: &[NativeProfile] = &[
         layout: 14,
         enabled: true,
     },
+    // Messaging layout is selected only for this exact core fingerprint.
+    NativeProfile {
+        version: "4.2.1.11",
+        sha256: "e1d01a986b4f23288847b684e9fceb3e1bda873231ae856bb365db5d0bd02bd5",
+        layout: 15,
+        enabled: true,
+    },
 ];
 
 /// Each feature is enabled independently for an exact verified core image.
@@ -171,7 +184,7 @@ pub fn settings_mask(version: &str, architecture: &str, sha256: &str) -> u32 {
         && PROFILES.iter().any(|p| {
             p.version == version
                 && p.sha256 == sha256
-                && (matches!(p.layout, 5 | 14) || p.sha256 == PROFILES[0].sha256)
+                && (matches!(p.layout, 5 | 14 | 15) || p.sha256 == PROFILES[0].sha256)
         })
     {
         7
@@ -330,7 +343,7 @@ mod tests {
             NativeFeature::FavoriteDownload,
         ] {
             assert!(current.require(feature).is_ok());
-            assert!(PROFILES.last().unwrap().require(feature).is_ok());
+            assert!(PROFILES.iter().find(|profile| profile.layout == 14).unwrap().require(feature).is_ok());
             assert!(PROFILES[0].require(feature).is_ok());
             assert!(PROFILES[1].require(feature).is_ok());
         }
@@ -349,11 +362,23 @@ mod tests {
         )));
     }
     #[test]
+    fn profile_42111_only_exposes_mapped_features() {
+        let profile = PROFILES.iter().find(|p| p.layout == 15).unwrap();
+        for feature in [
+            NativeFeature::Messaging, NativeFeature::Quotes, NativeFeature::Mentions,
+            NativeFeature::MomentsPublish, NativeFeature::FavoriteDownload,
+            NativeFeature::MomentsActions, NativeFeature::MomentsReply,
+        ] {
+            assert!(profile.supports(feature));
+        }
+        assert!(!profile.supports(NativeFeature::ArticleHistory));
+    }
+    #[test]
     fn settings_are_selected_per_exact_build_independently_of_message_support() {
         for p in PROFILES {
             assert_eq!(
                 settings_mask(p.version, "x86_64", p.sha256),
-                if matches!(p.layout, 5 | 14) || p.sha256 == PROFILES[0].sha256 {
+                if matches!(p.layout, 5 | 14 | 15) || p.sha256 == PROFILES[0].sha256 {
                     7
                 } else {
                     0

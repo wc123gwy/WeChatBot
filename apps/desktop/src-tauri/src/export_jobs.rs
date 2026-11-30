@@ -340,7 +340,10 @@ pub(super) fn start(
         loop {
             let worker = app.clone();
             let output = downloads.clone();
-            match tauri::async_runtime::spawn_blocking(move || tick(&worker, &output, allow_live))
+            match tauri::async_runtime::spawn_blocking(move || {
+                let Ok(_work) = worker.begin_background_work() else { return Ok(false); };
+                tick(&worker, &output, allow_live)
+            })
                 .await
             {
                 Ok(Ok(true)) => notifications::task_finished_at(&handle, "library"),

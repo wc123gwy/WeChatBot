@@ -330,6 +330,10 @@ impl Transport {
                         "NATIVE_COMPONENT_HASH_MISMATCH",
                         "WeRC原生组件与本次源码构建不匹配，请使用同一构建的配套组件",
                     )),
+                    183 => Some((
+                        "NATIVE_BRIDGE_RESTART_REQUIRED",
+                        "微信中仍加载旧版 WeRC 桥接；请完全退出并重新打开微信后连接",
+                    )),
                     170 => Some((
                         "NATIVE_BUSY",
                         "当前微信已有一个收发连接，请关闭旧连接后重试",

@@ -92,6 +92,7 @@ elif sys.argv[1] == 'publish':
             content = path.read_text(encoding='utf-8-sig', errors='replace')
             assert str(root).lower() not in content.lower(), f'Developer path leaked: {relative}'
     manifest = {'product':'WeRC','version':VERSION,'platform':'windows-x86_64',
+        'portable_startup_protocol':1,
         'application_source_included':False,'source_maps_included':False,
         'third_party_corresponding_source':'open-source-components/',
         'files':[{'path':p.relative_to(stage).as_posix(),'bytes':p.stat().st_size,'sha256':sha(p)} for p in all_files]}

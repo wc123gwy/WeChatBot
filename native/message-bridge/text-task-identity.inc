@@ -43,7 +43,7 @@ static uint64_t task_value_message_id(const SharedMessage* value,const char* tar
                 native_text_equals(reinterpret_cast<const SmallString*>(source+0x70),target)&&
                 (!verify_body||native_text_equals(reinterpret_cast<const SmallString*>(source+0xe0),body))){
                 id=*reinterpret_cast<const uint64_t*>(source+0xb8);*stage=id?125:124;
-                if(id!=*reinterpret_cast<const uint64_t*>(static_cast<const unsigned char*>(value->object)+0x148)){id=0;*stage=126;}
+                if(id!=*reinterpret_cast<const uint64_t*>(static_cast<const unsigned char*>(value->object)+(core_profile_id==15?0x118:0x148))){id=0;*stage=126;}
             }
         }
     }__except(record_exception(GetExceptionInformation(),&report)){*stage=129;id=0;}
@@ -63,10 +63,10 @@ static void inspect_completed_text_task(ReceiptSlot* slot){
                 if(stage==124||stage==125){
                     auto bytes=static_cast<const unsigned char*>(value.object);
                     slot->task_type=self->expected_type;
-                    slot->task_local=*reinterpret_cast<const uint32_t*>(bytes+0x144);
-                    slot->task_client=*reinterpret_cast<const uint64_t*>(bytes+0x158);
-                    slot->task_millis=*reinterpret_cast<const uint64_t*>(bytes+0x150);
-                    slot->task_seconds=*reinterpret_cast<const uint32_t*>(bytes+0x164);
+                    slot->task_local=*reinterpret_cast<const uint32_t*>(bytes+(core_profile_id==15?0x114:0x144));
+                    slot->task_client=*reinterpret_cast<const uint64_t*>(bytes+(core_profile_id==15?0x128:0x158));
+                    slot->task_millis=*reinterpret_cast<const uint64_t*>(bytes+(core_profile_id==15?0x120:0x150));
+                    slot->task_seconds=*reinterpret_cast<const uint32_t*>(bytes+(core_profile_id==15?0x134:0x164));
                     stage=id?145:144;
                 }
             }
@@ -98,7 +98,7 @@ static void inspect_text_task(TextTaskCapture* capture){
 }
 static DWORD ensure_text_task_result(){
     if(text_task_hook)return 0;
-    if(!core_base||(core_profile_id!=1&&(core_profile_id!=5&&core_profile_id!=14)&&core_profile_id!=11&&core_profile_id!=12&&core_profile_id!=13))return ERROR_REVISION_MISMATCH;
+    if(!core_base||(core_profile_id!=1&&(core_profile_id!=5&&core_profile_id!=14)&&core_profile_id!=11&&core_profile_id!=12&&core_profile_id!=13&&core_profile_id!=15))return ERROR_REVISION_MISMATCH;
     if(text_task_tls==TLS_OUT_OF_INDEXES){text_task_tls=TlsAlloc();if(text_task_tls==TLS_OUT_OF_INDEXES)return ERROR_NOT_ENOUGH_MEMORY;}
     auto address=reinterpret_cast<void*>(core_address(core_base,0x3981a30));
     auto status=MH_CreateHook(address,reinterpret_cast<void*>(&text_task_construct),reinterpret_cast<void**>(&original_text_task_construct));

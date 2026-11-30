@@ -37,6 +37,7 @@ impl SqliteRepository {
         &self,
         documents: &[ProtectedDocument],
         connection: Option<&DocumentConnection>,
+        backfill_seen: &[(String, String)],
     ) -> AppResult<()> {
         if documents.is_empty() || documents.len() > 3 {
             return Err(AppError::new("INVALID_ARGUMENT", "资料批次无效"));
@@ -91,6 +92,12 @@ impl SqliteRepository {
             }
             if h.kind == "backfill_page" && h.revision == 1 {
                 tx.execute("INSERT INTO events(account_id,event_type,occurred_at,payload) VALUES(?1,'receive.recovered',?2,?3)", params![account, Utc::now().to_rfc3339(), serde_json::json!({"page_id":h.id,"mode":"source_recovery","native_gaps_closed":false}).to_string()]).map_err(|_|AppError::internal())?;
+            }
+        }
+        if !backfill_seen.is_empty() {
+            let mut upsert = tx.prepare_cached("INSERT INTO backfill_seen(account_id,row_id,content_digest) VALUES(?1,?2,?3) ON CONFLICT(account_id,row_id) DO UPDATE SET content_digest=excluded.content_digest").map_err(|_| AppError::internal())?;
+            for (id, digest) in backfill_seen {
+                upsert.execute(params![account, id, digest]).map_err(|_| AppError::internal())?;
             }
         }
         tx.commit().map_err(|_| AppError::internal())

@@ -79,7 +79,12 @@ fn run() -> Result<(), String> {
                     let value: Value =
                         serde_json::from_slice(&bytes).map_err(|_| "本机MCP服务未返回JSON响应")?;
                     if !status.is_success() {
-                        return Err(format!("本机MCP服务拒绝请求（HTTP {}）", status.as_u16()));
+                        return Ok(id.as_ref().map(|id| {
+                            let message = value.pointer("/error/message").and_then(Value::as_str)
+                                .unwrap_or("本机MCP服务拒绝请求");
+                            json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":message,
+                                "data":{"http_status":status.as_u16(),"error":value.get("error"),"request_id":value.get("request_id")}}})
+                        }));
                     }
                     Ok(Some(value))
                 })();

@@ -20,9 +20,15 @@
 
 重试同一请求必须复用幂等键；同键不同内容或目标返回冲突。已存在任务在断连后也返回原状态，不因重新连接再发一遍。`GET /api/v1/outbox/{id}?account_id=...`读取状态；`POST /api/v1/outbox/{id}/submit`仅能提交本令牌自己的草稿。已经提交、结果未知或已完成时只返回原状态。收到200或原生受理不表示手机已送达。
 
-客户端可监听 `/api/v1/events/stream?account_id=...` 的 outbox.updated，再读取任务状态。排队由现有发送执行器处理；平台关闭时不会发送。撤销/过期的客户端令牌会阻止尚未提交的任务。
+客户端可监听 `/api/v1/events/stream?account_id=...` 的 outbox.updated，再读取任务状态。排队由现有发送执行器处理；平台关闭时不会发送。撤销/过期的客户端令牌会阻止尚未提交的任务。自动停止的任务可从状态或 `outbox.updated` 读取 `error_code`。
 
-`POST /api/v1/outbox/{id}/reconcile` 的JSON为 `{"account_id":"账号ID"}`，允许有 operations:read 的客户端主动回查。后台优先处理待发送的任务；发送空闲时逐条回查 Unknown/ServerAccepted，继续遍历历史。只有状态或证据变化才通知 outbox.updated。回查既不重新发送，也不续期批准。连接身份改变、原生回执丢失或提供方没有送达凭据时，结果仍可能未知。
+`POST /api/v1/outbox/{id}/reconcile` 的JSON为 `{"account_id":"账号ID"}`，允许有 operations:read 的客户端主动回查。后台优先处理待发送的任务，并定期逐条回查 Unknown/ServerAccepted，继续遍历历史。只有状态或证据变化才通知 outbox.updated。回查既不重新发送，也不续期批准。连接身份改变、原生回执丢失或提供方没有送达凭据时，结果仍可能未知。
+
+### 朋友圈互动
+
+使用 `POST /api/v1/moments/interact`，支持点赞、取消赞、评论、回复和删除本人动态。需要 `moments:publish` 与 `operations:create`；与其他操作一样提供幂等键。MCP 可通过同一路径调用。回复必须携带动态 ID、原评论 ID 和作者的精确标识。例如：
+
+    {"account_id":"账号ID","action":{"sns_id":"123456789012345","action":"reply","reply":{"username":"评论作者","id64":"987654321"}},"text":"回复内容"}
 
 ### 群成员提醒与引用
 

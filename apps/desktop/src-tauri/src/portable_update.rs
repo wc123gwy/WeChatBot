@@ -2,6 +2,22 @@
 use super::*;
 use std::{io::Cursor, os::windows::process::CommandExt, path::Path, process::Command};
 
+pub(super) fn startup_directory() -> std::io::Result<Option<PathBuf>> {
+    let Some(value) = std::env::var_os("WERC_PORTABLE_UPDATE_DIR") else { return Ok(None); };
+    let directory = std::fs::canonicalize(value)?;
+    let program = std::env::current_exe()?.canonicalize()?;
+    let name = directory.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    if directory.parent() != program.parent().and_then(Path::parent)
+        || !name.strip_prefix(".werc-update-").is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+        || !super::super::storage::ordinary(&std::fs::symlink_metadata(&directory)?)
+    { return Err(std::io::ErrorKind::InvalidInput.into()); }
+    Ok(Some(directory))
+}
+
+pub(super) fn startup_marker(directory: &Path, name: &str) -> std::io::Result<()> {
+    std::fs::OpenOptions::new().write(true).create_new(true).open(directory.join(name))?.sync_all()
+}
+
 pub(super) fn is_portable() -> bool {
     std::env::current_exe()
         .ok()
@@ -135,6 +151,7 @@ pub(super) fn stage(app: &tauri::AppHandle, version: &str, bytes: &[u8]) -> AppR
     .map_err(|_| failed())?;
     if manifest["product"] != "WeRC"
         || manifest["version"] != version
+        || manifest["portable_startup_protocol"] != 1
         || !payload.join("werc-desktop.exe").is_file()
     {
         return Err(failed());

@@ -2,7 +2,6 @@
 use super::*;
 use std::{path::PathBuf, time::Duration};
 use tauri_plugin_updater::{Update, UpdaterExt};
-use werc_application::ports::Repository;
 use werc_domain::AppResult;
 #[cfg(windows)]
 #[path = "portable_update.rs"]
@@ -99,8 +98,42 @@ fn release_page() -> AppResult<reqwest::Url> {
     https(RELEASE_PAGE)
 }
 
+pub(super) fn before_profile_access() -> std::io::Result<()> {
+    #[cfg(windows)]
+    if let Some(directory) = portable::startup_directory()? {
+        portable::startup_marker(&directory, "profile-access")?;
+    }
+    Ok(())
+}
+pub(super) fn signal_startup_result(ready: bool) -> std::io::Result<()> {
+    #[cfg(windows)]
+    if let Some(directory) = portable::startup_directory()? {
+        portable::startup_marker(&directory, if ready { "ready" } else { "failed" })?;
+    }
+    #[cfg(not(windows))]
+    let _ = ready;
+    Ok(())
+}
+fn portable_update_notice(app: &tauri::AppHandle) -> Option<AppError> {
+    let profile = profile_directory::selected(std::env::args_os().skip(1)).ok()?
+        .or_else(|| app.path().app_local_data_dir().ok())?;
+    let path = profile.join("portable-update-error.txt");
+    let value = std::fs::read_to_string(&path).ok()?;
+    let message = match value.trim() {
+        "rollback" => "便携版更新未能启动，已恢复旧程序。",
+        "profile-access" => "更新未确认启动成功。已保留新旧程序和现有资料，请查看诊断信息。",
+        _ => return None,
+    };
+    let _ = std::fs::remove_file(path);
+    Some(error("UPDATE_STARTUP_FAILED", message))
+}
+
 /// Run independently of the WebView so updates work while WeRC is in the tray.
 pub(super) fn start_automatic(app: tauri::AppHandle) {
+    if let Some(notice) = portable_update_notice(&app) {
+        let _ = app.state::<Updates>().failed(notice);
+        return;
+    }
     if update_target().is_none() {
         return;
     }
@@ -379,12 +412,11 @@ pub(super) async fn install_update(
                 None
             };
             let desktop = app.state::<DesktopState>();
+            let _install = desktop.application.pause_background_work().ok_or_else(tasks_active)?;
+            if pending_tasks(&desktop)? { return Err(tasks_active()); }
             let api_was_enabled = desktop.application.status().api_enabled;
             desktop.application.enable_api(false);
             let install = (|| {
-                if pending_tasks(&desktop)? {
-                    return Err(tasks_active());
-                }
                 desktop.native_provider.disconnect(None)?;
                 desktop.application.clear_live_filehelper_local()?;
                 #[cfg(windows)]
@@ -421,15 +453,10 @@ pub(super) async fn install_update(
     }
 }
 fn pending_tasks(desktop: &DesktopState) -> AppResult<bool> {
-    for account in desktop.application.accounts_local()? {
-        if desktop.repository.has_pending_tasks(&account.id)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    desktop.repository.has_active_update_tasks()
 }
 fn tasks_active() -> AppError {
-    error("UPDATE_TASKS_ACTIVE", "正在发送消息，空闲后自动安装")
+    error("UPDATE_TASKS_ACTIVE", "正在处理任务，空闲后自动安装")
 }
 #[tauri::command]
 pub(super) fn open_release_page() -> AppResult<()> {

@@ -338,7 +338,11 @@ impl CapabilityProvider for SyntheticSender {
             outbox_id: s.outbox_id.into(),
             attempt_id: s.attempt_id.into(),
             context_digest: s.context_digest.into(),
-            evidence: SendEvidence::RecipientConfirmed,
+            evidence: if self.mode.load(Ordering::SeqCst) == 11 {
+                SendEvidence::Unknown
+            } else {
+                SendEvidence::RecipientConfirmed
+            },
             provider_reference: reference.map(str::to_owned),
         })
     }

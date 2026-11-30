@@ -159,6 +159,21 @@ fn automatic_discovery_enrolls_without_creating_or_replacing_a_browse_view() {
 }
 
 #[test]
+fn automatic_discovery_continues_past_a_missing_shard_in_same_root() {
+    let f = Fixture::new();
+    f.prepare().unwrap();
+    let app = Application::new(f.repo.clone(), f.reader.clone());
+    let good = f.database.with_file_name("message_99.db");
+    std::fs::copy(&f.database, &good).unwrap();
+    let missing = f.database.with_file_name("message_00.db");
+    *f.reader.auto_sources.lock().unwrap() = vec![missing.to_str().unwrap().into(), good.to_str().unwrap().into()];
+    app.discover_backfill_sources_local(&f.account).unwrap();
+    let status = app.backfill_status_local(&f.account).unwrap();
+    assert_eq!(status.source_count, 2);
+    assert!(!status.errors.is_empty());
+}
+
+#[test]
 fn automatic_view_uses_owned_root_deduplicates_and_merges_all_selected_shards() {
     use werc_application::backfill::AutomaticLivePage;
     let f = Fixture::new();

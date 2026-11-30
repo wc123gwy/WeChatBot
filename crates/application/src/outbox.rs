@@ -154,7 +154,7 @@ fn send_permission(version: u32) -> &'static str {
     }
 }
 impl Application {
-    fn outbox_secret(&self, account: &str) -> AppResult<Zeroizing<Vec<u8>>> {
+    pub(crate) fn outbox_secret(&self, account: &str) -> AppResult<Zeroizing<Vec<u8>>> {
         let context = format!("WeRC/outbox-index/v1/{account}");
         let wrapped = if let Some(key) = self.repository.send_secret(account, None)? {
             key
@@ -186,9 +186,12 @@ impl Application {
         value: &T,
     ) -> AppResult<String> {
         let key = self.outbox_secret(account)?;
+        Self::send_digest_with_key(&key, kind, value)
+    }
+    pub(crate) fn send_digest_with_key<T: Serialize>(key: &[u8], kind: &str, value: &T) -> AppResult<String> {
         let bytes = encode(&(kind, value))?;
         let mut mac =
-            <Hmac<Sha256> as Mac>::new_from_slice(&key).map_err(|_| AppError::internal())?;
+            <Hmac<Sha256> as Mac>::new_from_slice(key).map_err(|_| AppError::internal())?;
         mac.update(&bytes);
         Ok(hex::encode(mac.finalize().into_bytes()))
     }
@@ -799,6 +802,7 @@ impl Application {
         scheduled_at: Option<i64>,
         approver: &str,
     ) -> AppResult<SendStatus> {
+        let _work = self.begin_background_work()?;
         let (metadata, payload) = self.decrypt_send(account, id)?;
         validate_text_limit(&payload)?;
         if metadata.request_digest != expected_digest {
@@ -847,7 +851,7 @@ impl Application {
         let proof = self
             .provider
             .protect_key(&protection("approval", account, id), &proof)?;
-        self.repository.approve_timed_send(
+        let status = self.repository.approve_timed_send(
             account,
             id,
             expected_digest,
@@ -857,7 +861,9 @@ impl Application {
                 expires_at: until,
             },
             &proof,
-        )
+        )?;
+        self.send_ready.notify_one();
+        Ok(status)
     }
     pub fn cancel_send_local(&self, account: &str, id: &str) -> AppResult<SendStatus> {
         self.ensure_account(account)?;
@@ -934,6 +940,7 @@ impl Application {
         )
     }
     pub fn execute_send_local(&self, account: &str, id: &str) -> AppResult<SendStatus> {
+        let _work = self.begin_background_work()?;
         let _guard = self
             .send_guard
             .try_lock()
@@ -1056,12 +1063,7 @@ impl Application {
         let (prepared, payload, voice, image, file, video, emoticon, moment_images) = match ready {
             Ok(v) => v,
             Err(e) => {
-                if !matches!(
-                    e.code.as_str(),
-                    "INVALID_TRANSITION" | "BUSY" | "SEND_NOT_DUE"
-                ) {
-                    let _ = self.repository.cancel_send(account, id);
-                }
+                self.record_pre_submit_error(account, id, &e)?;
                 return Err(e);
             }
         };
@@ -1070,12 +1072,7 @@ impl Application {
         let status = match self.repository.start_send(&prepared, &attempt) {
             Ok(status) => status,
             Err(error) => {
-                if !matches!(
-                    error.code.as_str(),
-                    "BUSY" | "INVALID_TRANSITION" | "SEND_NOT_DUE"
-                ) {
-                    let _ = self.repository.cancel_send(account, id);
-                }
+                self.record_pre_submit_error(account, id, &error)?;
                 return Err(error);
             }
         };
@@ -1150,26 +1147,33 @@ impl Application {
             Ok(Ok(receipt)) => match self.save_send_receipt(&status, receipt) {
                 Ok(value) => Ok(value),
                 Err(error) => {
-                    self.repository.mark_send_unknown(account, id, &attempt)?;
+                    self.repository.mark_send_unknown(account, id, &attempt, &error.code)?;
                     Err(error)
                 }
             },
-            _ => self.repository.mark_send_unknown(account, id, &attempt),
+            Ok(Err(error)) => self.repository.mark_send_unknown(account, id, &attempt, &error.code),
+            Err(_) => self.repository.mark_send_unknown(account, id, &attempt, "PROVIDER_SUBMIT_PANIC"),
         }
     }
+    fn record_pre_submit_error(&self, account: &str, id: &str, e: &AppError) -> AppResult<()> {
+        if !(matches!(e.code.as_str(), "BUSY" | "SEND_NOT_DUE" | "NATIVE_NOT_CONNECTED" | "NATIVE_DISCONNECTED") || e.code == "INVALID_TRANSITION") {
+            match self.repository.fail_send(account, id, &e.code) {
+                Ok(_) => (),
+                Err(transition) if transition.code == "INVALID_TRANSITION" => (),
+                Err(storage) => return Err(storage),
+            }
+        }
+        Ok(())
+    }
     pub fn run_send_once_local(&self) -> AppResult<bool> {
+        let Ok(_work) = self.begin_background_work() else { return Ok(false); };
         let Some(status) = self.repository.next_queued_send()? else {
             return Ok(false);
         };
         match self.execute_send_local(&status.metadata.account_id, &status.metadata.id) {
             Ok(_) => Ok(true),
-            Err(e) if matches!(e.code.as_str(), "BUSY" | "SEND_NOT_DUE") => Ok(false),
-            Err(e) => {
-                let _ = self
-                    .repository
-                    .cancel_send(&status.metadata.account_id, &status.metadata.id);
-                Err(e)
-            }
+            Err(e) if matches!(e.code.as_str(), "BUSY" | "SEND_NOT_DUE" | "NATIVE_NOT_CONNECTED" | "NATIVE_DISCONNECTED") => Ok(false),
+            Err(e) => Err(e),
         }
     }
     pub fn reconcile_send_local(&self, account: &str, id: &str) -> AppResult<SendStatus> {

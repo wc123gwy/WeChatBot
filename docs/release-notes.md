@@ -1,15 +1,15 @@
-# WeRC v1.2.6
+# WeRC v1.2.7
 
 适用于 Windows 10 1903 及以上 / Windows 11 x64。首次运行按全屏引导连接微信，可选授权 Bot；应用密码默认关闭。支持消息收发、资料浏览与导出、离线归档、语音转写及 HTTP / MCP 接入。
 
 ## 本版更新
 
-- 自动从 GitHub Release 检查、下载并验证更新。发送任务结束后自动安装并重启 WeRC。
-- WeRC automatically downloads and verifies updates from GitHub Releases, then installs and restarts once send tasks finish.
+- 适配微信 4.2.1.11 x64：文字、引用、群提及、媒体收发、三项后台设置、仅自己可见的朋友圈发布、点赞、取消赞、评论、回复、删除本人动态和收藏下载。 / Added support for WeChat 4.2.1.11 x64, including messaging, background settings, private Moments publishing, likes, comments, replies, deleting your own posts, and Favorites downloads.
+- 修复历史补读、导出任务、便携版更新和发送队列；保留未知发送任务的原生错误码。 / Improved backfill, export jobs, portable updates, and the send queue. Unknown send results preserve the native error code when available.
 
 ## 兼容与使用限制
 
-- 原生收发支持微信 4.2.0.53（推荐）、4.2.0.52、4.1.15.13 和 4.1.13.7 的匹配 x64 构建。4.1.15.9 可识别适配档案，未开放原生收发。微信设置接口仅对匹配的 4.2.0.53、4.2.0.52 和原版 4.1.15.13 开放。各项能力以连接页检测为准；微信需自行安装并登录。
+- 原生收发支持微信 4.2.1.11（推荐）、4.2.0.53、4.2.0.52、4.1.15.13 和 4.1.13.7 的匹配 x64 构建。部分媒体送达后任务仍可能显示未知。4.1.15.9 可识别适配档案，未开放原生收发。微信设置接口仅对匹配的 4.2.1.11、4.2.0.53、4.2.0.52 和原版 4.1.15.13 开放。各项能力以连接页检测为准；微信需自行安装并登录。
 - 在线资料来自本机缓存，多分片逐个读取，可能不含完整历史。媒体缺失会单独提示。交易、红包、好友申请中的未知状态保留来源值，不能据此判断到账或关系变化。
 - 独立在线查询支持并行，与取钥、切换来源等操作冲突时短时排队，最多等待约 30 秒，支持取消。达到并发上限或等待超时仍可能返回 BUSY；稍后重试只读请求即可。发送请求必须复用原幂等键，结果未知时先查原任务，避免重复发送。
 - “服务端接受”与“接收端确认”是不同状态；未取得送达凭据时会保留未知。

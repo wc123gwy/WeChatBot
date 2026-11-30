@@ -69,7 +69,7 @@ static void video_on_task(const FileLease* lease){
         AcquireSRWLockExclusive(&receipt_lock);receipts[lease->index].native_duration=seconds;ReleaseSRWLockExclusive(&receipt_lock);
         if(!info[0] || !seconds || seconds>60 ||
            seconds*1000+1000<p.dropped || seconds*1000>p.dropped+1000 || !file_live(p))__leave;
-        *reinterpret_cast<uint32_t*>(object+0x76c)=seconds;
+        *reinterpret_cast<uint32_t*>(object+(core_profile_id==15?0x6fc:0x76c))=seconds;
         if(lease->probe){evidence=12;__leave;}
         SharedMessage transferred=message;
         _InterlockedIncrement(reinterpret_cast<volatile LONG*>(static_cast<unsigned char*>(message.control)+8));

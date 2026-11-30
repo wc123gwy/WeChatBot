@@ -141,7 +141,10 @@ async fn run_local<T: Send + 'static>(
     operation: impl FnOnce(&Application) -> Result<T, AppError> + Send + 'static,
 ) -> Result<T, AppError> {
     let application = state.application.clone();
-    tauri::async_runtime::spawn_blocking(move || operation(&application))
+    tauri::async_runtime::spawn_blocking(move || {
+        let _work = application.begin_background_work()?;
+        operation(&application)
+    })
         .await
         .map_err(|_| AppError::internal())?
 }
@@ -584,6 +587,7 @@ async fn set_api_enabled(
     enabled: bool,
     port: u16,
 ) -> Result<(), AppError> {
+    let _work = state.application.begin_background_work()?;
     if !enabled {
         state.application.enable_api(false);
         let mut server = state.server.lock().map_err(|_| AppError::internal())?;
@@ -675,6 +679,7 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
             "此配置已有程序运行，请从托盘打开",
         )
     })?;
+    updates::before_profile_access()?;
     let locations = storage_location::Locations::open(directory, &app.state::<startup::Startup>())?;
     let directory = locations.data.clone();
     app.manage(locations);
@@ -741,6 +746,7 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
             let handle = recovery_handle.clone();
             let provider = recovery_provider.clone();
             let _ = tauri::async_runtime::spawn_blocking(move || {
+                let Ok(_work) = worker.begin_background_work() else { return Ok(()); };
                 if let Some(account) = worker.current_connection_local()?.account_id {
                     if provider.status().is_ok_and(|status| {
                         status.connected && status.account_id.as_deref() == Some(account.as_str())
@@ -779,6 +785,7 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
             let receiver = receiver_application.clone();
             let diagnostic_handle = receiver_handle.clone();
             let _ = tauri::async_runtime::spawn_blocking(move || {
+                let Ok(_work) = receiver.begin_background_work() else { return; };
                 if let Ok(status) = provider.status()
                     && let Some(account) = status.account_id
                 {
@@ -811,13 +818,14 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
         }
     });
     let task_handle = app.clone();
+    let task_application = application.clone();
     tauri::async_runtime::spawn(async move {
         let mut cycle = 0u32;
-        let mut receipt_cursor: Option<(String, Option<i64>)> = None;
         loop {
-            let worker = application.clone();
+            let worker = task_application.clone();
             let handle = task_handle.clone();
             let _ = tauri::async_runtime::spawn_blocking(move || {
+                let Ok(_work) = worker.begin_background_work() else { return Ok(false); };
                 let started=std::time::Instant::now();
                 let result = worker.run_local_task_once();
                 if matches!(result, Ok(true)) {
@@ -830,8 +838,29 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
                 result
             })
             .await;
+            cycle = cycle.wrapping_add(1);
+            if cycle.is_multiple_of(300) {
+                let repository = repository.clone();
+                let worker = task_application.clone();
+                let _ = tauri::async_runtime::spawn_blocking(move || {
+                    let Ok(_work) = worker.begin_background_work() else { return Ok(()); };
+                    repository.purge_expired_audio()?;
+                    repository.purge_expired_images()?;
+                    repository.purge_expired_files()?;
+                    repository.purge_expired_videos().map(|_| ())
+                })
+                .await;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+    });
+    let send_handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut receipt_cursor: Option<(String, Option<i64>)> = None;
+        let mut last_receipt = std::time::Instant::now();
+        loop {
             let sender = application.clone();
-            let handle = task_handle.clone();
+            let handle = send_handle.clone();
             let send_result = tauri::async_runtime::spawn_blocking(move || {
                 let started=std::time::Instant::now();
                 let result = sender.run_send_once_local();
@@ -842,11 +871,12 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
                 result
             })
             .await;
-            cycle = cycle.wrapping_add(1);
-            if matches!(send_result, Ok(Ok(false))) && cycle.is_multiple_of(5) {
+            if last_receipt.elapsed() >= std::time::Duration::from_secs(5) {
+                last_receipt = std::time::Instant::now();
                 let reconciler = application.clone();
                 let cursor = receipt_cursor.clone();
                 if let Ok(Ok(next)) = tauri::async_runtime::spawn_blocking(move || {
+                    let Ok(_work) = reconciler.begin_background_work() else { return Ok(None); };
                     let Some(account) = reconciler.current_connection_local()?.account_id else {
                         return Ok::<_, werc_domain::AppError>(None);
                     };
@@ -861,17 +891,9 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
                     receipt_cursor = next;
                 }
             }
-            if cycle.is_multiple_of(300) {
-                let repository = repository.clone();
-                let _ = tauri::async_runtime::spawn_blocking(move || {
-                    repository.purge_expired_audio()?;
-                    repository.purge_expired_images()?;
-                    repository.purge_expired_files()?;
-                    repository.purge_expired_videos()
-                })
-                .await;
+            if !matches!(send_result, Ok(Ok(true))) {
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(1), application.wait_for_send()).await;
             }
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         }
     });
     let show = MenuItem::with_id(app, "show", "打开 WeRC", true, None::<&str>)?;
@@ -913,7 +935,8 @@ pub fn run() {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
                 let started = std::time::Instant::now();
-                let result = initialize(&handle).map_err(|e| e.to_string());
+                let result = initialize(&handle).and_then(|_| { updates::signal_startup_result(true)?; Ok(()) }).map_err(|e| e.to_string());
+                if result.is_err() { let _ = updates::signal_startup_result(false); }
                 diagnostics::event(&handle,"lifecycle",if result.is_ok(){"STARTED"}else{"STARTUP_FAILED"},Some(started.elapsed()));
                 let ready = result.is_ok();
                 handle.state::<startup::Startup>().finish(result);

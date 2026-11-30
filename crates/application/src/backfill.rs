@@ -31,6 +31,7 @@ pub(crate) struct DiscoveryState {
     refresh_at: i64,
     process_id: u32,
     pending: std::collections::VecDeque<String>,
+    source_errors: std::collections::BTreeMap<String, String>,
     error: Option<String>,
 }
 #[derive(Serialize, Deserialize)]
@@ -51,6 +52,8 @@ struct State {
     login: String,
     sources: Vec<Source>,
     next_source: usize,
+    #[serde(default)]
+    indexed_through: u64,
     pages: u64,
     rows: u64,
 }
@@ -131,6 +134,9 @@ impl Application {
         &self,
         account: &str,
     ) -> AppResult<crate::ports::AutomaticMessageSources> {
+        self.select_automatic_sources(account, false)
+    }
+    fn select_automatic_sources(&self, account: &str, defer_shard_validation: bool) -> AppResult<crate::ports::AutomaticMessageSources> {
         let context = self.checked_send_context(account, "filehelper")?;
         let mut found = self.provider.automatic_message_sources(account)?;
         if found.databases.len() > 512 || found.process_id == 0 {
@@ -139,9 +145,17 @@ impl Application {
         let mut roots = std::collections::BTreeMap::<String, Vec<String>>::new();
         let mut seen = std::collections::BTreeSet::new();
         for database in found.databases {
-            self.provider.validate_live_source(account, &database)?;
-            let canonical = std::fs::canonicalize(&database)
-                .map_err(|_| AppError::new("SOURCE_NOT_FOUND", "自动消息来源无法访问"))?;
+            if !defer_shard_validation {
+                self.provider.validate_live_source(account, &database)?;
+            }
+            let canonical = std::fs::canonicalize(&database).or_else(|e| {
+                // A missing shard can be retried after its root has been identified.
+                let file = std::path::Path::new(&database);
+                match (defer_shard_validation, file.parent(), file.file_name()) {
+                    (true, Some(parent), Some(name)) => std::fs::canonicalize(parent).map(|parent| parent.join(name)),
+                    _ => Err(e),
+                }
+            }).map_err(|_| AppError::new("SOURCE_NOT_FOUND", "自动消息来源无法访问"))?;
             if !seen.insert(canonical.to_string_lossy().to_lowercase()) {
                 continue;
             }
@@ -287,7 +301,7 @@ impl Application {
         let mut result = status(self.backfill_state(account)?.as_ref().map(|(_, s)| s));
         if let Ok(discovery) = self.backfill_discovery.try_lock() {
             if discovery.account == account {
-                if let Some(error) = &discovery.error {
+                for error in discovery.error.iter().chain(discovery.source_errors.values()) {
                     if !result.errors.contains(error) {
                         result.errors.push(error.clone());
                     }
@@ -322,46 +336,63 @@ impl Application {
         let result = (|| {
             if discovery.pending.is_empty() {
                 discovery.refresh_at = now + 60;
-                let found = self.selected_automatic_sources_local(account)?;
+                let found = self.select_automatic_sources(account, true)?;
                 discovery.process_id = found.process_id;
+                discovery.source_errors.retain(|path, _| found.databases.contains(path));
                 discovery.pending = found.databases.into();
             }
             while let Some(database) = discovery.pending.pop_front() {
-                self.provider.validate_live_source(account, &database)?;
-                let salt = self.provider.database_salt(&database)?;
-                let fingerprint = self.provider.live_source_fingerprint(&database)?;
-                let enrolled = self
-                    .backfill_state(account)?
-                    .as_ref()
-                    .is_some_and(|(_, state)| {
-                        state.login == context.sender_id
-                            && state.sources.iter().any(|s| {
-                                s.fingerprint == fingerprint
-                                    && s.salt == salt
-                                    && s.database == database
-                            })
-                    });
-                self.bind_live_source_local(account, &database, true)?;
-                let keys = self.live_keys_local(account);
-                let has_key = match &keys {
-                    Ok(keys) => crate::keyring::key_for(keys, &salt).is_ok(),
-                    Err(e) if matches!(e.code.as_str(), "KEY_REQUIRED" | "KEY_SOURCE_MISMATCH") => {
-                        false
+                let prepared: AppResult<bool> = (|| {
+                    if self.checked_send_context(account, "filehelper")? != (context.clone(), revision) {
+                        return Err(AppError::new("CONNECTION_CHANGED", "准备来源期间登录变化"));
                     }
-                    Err(e) => return Err(e.clone()),
-                };
-                if enrolled && has_key {
-                    continue;
+                    self.provider.validate_live_source(account, &database)?;
+                    let salt = self.provider.database_salt(&database)?;
+                    let fingerprint = self.provider.live_source_fingerprint(&database)?;
+                    let enrolled = self
+                        .backfill_state(account)?
+                        .as_ref()
+                        .is_some_and(|(_, state)| {
+                            state.login == context.sender_id
+                                && state.sources.iter().any(|s| {
+                                    s.fingerprint == fingerprint
+                                        && s.salt == salt
+                                        && s.database == database
+                                })
+                        });
+                    self.bind_live_source_local(account, &database, true)?;
+                    let keys = self.live_keys_local(account);
+                    let has_key = match &keys {
+                        Ok(keys) => crate::keyring::key_for(keys, &salt).is_ok(),
+                        Err(e) if matches!(e.code.as_str(), "KEY_REQUIRED" | "KEY_SOURCE_MISMATCH") => {
+                            false
+                        }
+                        Err(e) => return Err(e.clone()),
+                    };
+                    if enrolled && has_key {
+                        return Ok(false);
+                    }
+                    if !has_key {
+                        self.acquire_database_key_guarded(account, discovery.process_id, &database)?;
+                    }
+                    if self.checked_send_context(account, "filehelper")? != (context.clone(), revision)
+                    {
+                        return Err(AppError::new("CONNECTION_CHANGED", "准备来源期间登录变化"));
+                    }
+                    self.enroll_backfill_source(account, &database)?;
+                    Ok(true)
+                })();
+                match prepared {
+                    Ok(enrolled) => {
+                        discovery.source_errors.remove(&database);
+                        if enrolled { break; }
+                    }
+                    Err(e) if matches!(e.code.as_str(), "BUSY" | "CANCELED" | "CONNECTION_CHANGED" | "NATIVE_DISCONNECTED" | "NATIVE_NOT_CONNECTED" | "IDENTITY_UNVERIFIED") => {
+                        discovery.pending.push_front(database);
+                        return Err(e);
+                    }
+                    Err(e) => { discovery.source_errors.insert(database, e.code); }
                 }
-                if !has_key {
-                    self.acquire_database_key_guarded(account, discovery.process_id, &database)?;
-                }
-                if self.checked_send_context(account, "filehelper")? != (context.clone(), revision)
-                {
-                    return Err(AppError::new("CONNECTION_CHANGED", "准备来源期间登录变化"));
-                }
-                self.enroll_backfill_source(account, &database)?;
-                break;
             }
             Ok(())
         })();
@@ -370,7 +401,10 @@ impl Application {
             Err(e) => {
                 discovery.error = Some(e.code.clone());
                 discovery.refresh_at = now + 60;
-                discovery.pending.clear();
+                if e.code == "CONNECTION_CHANGED" {
+                    discovery.pending.clear();
+                    discovery.refresh_at = 0;
+                }
             }
         }
         result
@@ -391,6 +425,7 @@ impl Application {
                     login: context.sender_id.clone(),
                     sources: vec![],
                     next_source: 0,
+                    indexed_through: 0,
                     pages: 0,
                     rows: 0,
                 },
@@ -461,6 +496,18 @@ impl Application {
             return Err(AppError::new("CONNECTION_CHANGED", "补读账号已变化"));
         }
         let key_revision = self.repository.key_revision(account)?;
+        let connection = DocumentConnection { revision, key_revision };
+        if state.indexed_through < state.pages {
+            // Existing pages predate the index. Seed it in bounded batches without
+            // publishing a second event or changing a consumer's page cursor.
+            let old = self.backfill_page_local(account, state.indexed_through, 4)?;
+            let seen = old.data.into_iter().flat_map(|page| page.rows)
+                .map(|row| (row.id, row.content_digest)).collect::<Vec<_>>();
+            state.indexed_through = old.next;
+            let document = self.seal_document(account, STATE, "backfill_state", header.revision + 1, &state)?;
+            self.repository.save_backfill(&[document], &connection, &seen)?;
+            return Ok(status(Some(&state)));
+        }
         let now = chrono::Utc::now().timestamp();
         let count = state.sources.len();
         let Some(index) = (0..count)
@@ -530,22 +577,24 @@ impl Application {
         })();
         state.next_source = (index + 1) % count;
         let mut documents = Vec::new();
+        let mut seen = Vec::new();
         match read {
             Ok(window) => {
                 let mut rows = Vec::with_capacity(window.rows.len());
-                let source_id = self.send_digest(
-                    account,
+                let secret = self.outbox_secret(account)?;
+                let source_id = Self::send_digest_with_key(
+                    &secret,
                     "backfill-source-v1",
                     &(&state.login, &source.fingerprint, source.salt),
                 )?;
                 for hit in &window.rows {
-                    let id = self.send_digest(
-                        account,
+                    let id = Self::send_digest_with_key(
+                        &secret,
                         "backfill-row-v1",
                         &(&source_id, &hit.username, &hit.message.local_id),
                     )?;
                     let content_digest =
-                        self.send_digest(account, "backfill-content-v1", &hit.message)?;
+                        Self::send_digest_with_key(&secret, "backfill-content-v1", &hit.message)?;
                     rows.push(BackfillRow {
                         id,
                         content_digest,
@@ -553,8 +602,17 @@ impl Application {
                         message: hit.message.clone(),
                     });
                 }
+                let ids = rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
+                let mut known = self.repository.backfill_digests(account, &ids)?;
+                rows.retain(|row| {
+                    if known.get(&row.id) == Some(&row.content_digest) { return false; }
+                    known.insert(row.id.clone(), row.content_digest.clone());
+                    seen.push((row.id.clone(), row.content_digest.clone()));
+                    true
+                });
                 if !rows.is_empty() {
                     state.pages = state.pages.checked_add(1).ok_or_else(AppError::internal)?;
+                    state.indexed_through = state.pages;
                     state.rows = state
                         .rows
                         .checked_add(rows.len() as u64)
@@ -602,12 +660,10 @@ impl Application {
             header.revision + 1,
             &state,
         )?);
-        self.repository.library_save(
+        self.repository.save_backfill(
             &documents,
-            Some(&DocumentConnection {
-                revision,
-                key_revision,
-            }),
+            &connection,
+            &seen,
         )?;
         Ok(result)
     }

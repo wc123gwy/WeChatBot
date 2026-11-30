@@ -264,6 +264,7 @@ pub(super) async fn native_connect(
     let provider = state.native_provider.clone();
     let started = std::time::Instant::now();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        let _work = application.begin_background_work()?;
         let slot = application.current_connection_local()?;
         if slot.account_id.as_deref() != Some(&account_id) || slot.revision != revision {
             return Err(AppError::new("CONNECTION_CHANGED", "当前微信配置已变化"));

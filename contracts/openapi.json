@@ -7032,6 +7032,10 @@
               "expired"
             ]
           },
+          "error_code": {
+            "type": "string",
+            "description": "未提交任务停止时的原因码；手动取消和已提交任务通常没有此字段。"
+          },
           "approval_expires_at": {
             "type": [
               "integer",

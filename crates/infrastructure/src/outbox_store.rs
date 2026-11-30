@@ -16,43 +16,31 @@ fn name<T: Serialize>(value: T) -> AppResult<String> {
         .map(str::to_owned)
         .ok_or_else(AppError::internal)
 }
-fn load(c: &Connection, account: &str, id: &str) -> AppResult<(SendStatus, ProtectedSend)> {
-    let row = c.query_row("SELECT metadata,state,approval_expires_at,attempt_id,evidence,updated_at,wrapped_key,nonce,ciphertext,creator_id,idempotency_digest FROM send_outbox WHERE account_id=?1 AND id=?2", params![account,id], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<i64>>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,Option<String>>(4)?,r.get::<_,i64>(5)?,r.get::<_,Vec<u8>>(6)?,r.get::<_,Vec<u8>>(7)?,r.get::<_,Vec<u8>>(8)?,r.get::<_,String>(9)?,r.get::<_,String>(10)?))).optional().map_err(|_|AppError::internal())?.ok_or_else(||AppError::new("OUTBOX_NOT_FOUND","发送任务不存在"))?;
+fn load_row(c: &Connection, account: &str, id: &str, with_payload: bool) -> AppResult<(SendStatus, Option<ProtectedSend>)> {
+    let mut query = c.prepare_cached("SELECT o.metadata,o.state,o.approval_expires_at,o.attempt_id,o.evidence,o.updated_at,o.creator_id,o.idempotency_digest,s.scheduled_at,f.error_code,CASE WHEN ?3 THEN o.wrapped_key END,CASE WHEN ?3 THEN o.nonce END,CASE WHEN ?3 THEN o.ciphertext END FROM send_outbox o LEFT JOIN send_schedules s ON s.outbox_id=o.id LEFT JOIN send_failures f ON f.outbox_id=o.id WHERE o.account_id=?1 AND o.id=?2").map_err(|_| AppError::internal())?;
+    let row = query.query_row(params![account,id,with_payload], |r| {
+        Ok((r.get::<_,String>(0)?, r.get::<_,String>(1)?, r.get(2)?, r.get(3)?, r.get::<_,Option<String>>(4)?, r.get(5)?,
+            r.get::<_,String>(6)?, r.get::<_,String>(7)?, r.get(8)?, r.get(9)?,
+            if with_payload { Some((r.get(10)?, r.get(11)?, r.get(12)?)) } else { None }))
+    }).optional().map_err(|_| AppError::internal())?
+        .ok_or_else(|| AppError::new("OUTBOX_NOT_FOUND", "发送任务不存在"))?;
     let metadata: SendMetadata = decode(&row.0)?;
-    if metadata.id != id
-        || metadata.account_id != account
-        || metadata.creator_id != row.9
-        || metadata.idempotency_digest != row.10
-    {
+    if metadata.id != id || metadata.account_id != account || metadata.creator_id != row.6 || metadata.idempotency_digest != row.7 {
         return Err(AppError::new("OUTBOX_CORRUPTED", "发送任务隔离信息不一致"));
     }
-    let scheduled_at = c
-        .query_row(
-            "SELECT scheduled_at FROM send_schedules WHERE outbox_id=?1",
-            [id],
-            |r| r.get::<_, i64>(0),
-        )
-        .optional()
-        .map_err(|_| AppError::internal())?;
     let status = SendStatus {
-        scheduled_at,
-        metadata: metadata.clone(),
-        state: decode(&format!("\"{}\"", row.1))?,
-        approval_expires_at: row.2,
-        attempt_id: row.3,
+        metadata: metadata.clone(), state: decode(&format!("\"{}\"", row.1))?,
+        approval_expires_at: row.2, attempt_id: row.3,
         evidence: row.4.map(|v| decode(&format!("\"{v}\""))).transpose()?,
-        updated_at: row.5,
+        updated_at: row.5, scheduled_at: row.8, error_code: row.9,
     };
-    Ok((
-        status,
-        ProtectedSend {
-            metadata,
-            wrapped_key: row.6,
-            nonce: row.7,
-            ciphertext: row.8,
-        },
-    ))
+    let payload = row.10.map(|(wrapped_key, nonce, ciphertext)| ProtectedSend { metadata, wrapped_key, nonce, ciphertext });
+    Ok((status,payload))
 }
+fn load_status(c: &Connection, account: &str, id: &str) -> AppResult<SendStatus> {
+    Ok(load_row(c, account, id, false)?.0)
+}
+
 fn authorize(c: &Connection, metadata: &SendMetadata) -> AppResult<()> {
     crate::current_store::require_current(c, &metadata.account_id)?;
     let revision: i64 = c
@@ -106,15 +94,16 @@ fn authorize(c: &Connection, metadata: &SendMetadata) -> AppResult<()> {
     Ok(())
 }
 fn event(c: &Connection, status: &SendStatus) -> AppResult<()> {
-    c.execute("INSERT INTO events(account_id,event_type,occurred_at,payload) VALUES(?1,'outbox.updated',?2,?3)",params![status.metadata.account_id,Utc::now().to_rfc3339(),serde_json::json!({"outbox_id":status.metadata.id,"state":status.state,"evidence":status.evidence}).to_string()]).map_err(|_|AppError::internal())?;
+    c.execute("INSERT INTO events(account_id,event_type,occurred_at,payload) VALUES(?1,'outbox.updated',?2,?3)",params![status.metadata.account_id,Utc::now().to_rfc3339(),serde_json::json!({"outbox_id":status.metadata.id,"state":status.state,"evidence":status.evidence,"error_code":status.error_code}).to_string()]).map_err(|_|AppError::internal())?;
     Ok(())
 }
 fn save(c: &Connection, status: &SendStatus) -> AppResult<()> {
     c.execute("UPDATE send_outbox SET state=?1,approval_expires_at=?2,attempt_id=?3,evidence=?4,updated_at=?5 WHERE account_id=?6 AND id=?7",params![name(status.state)?,status.approval_expires_at,status.attempt_id,status.evidence.map(name).transpose()?,status.updated_at,status.metadata.account_id,status.metadata.id]).map_err(|_|AppError::internal())?;
     event(c, status)
 }
+const EXPIRED_ROWS: &str = "SELECT account_id,id FROM send_outbox WHERE (?1 IS NULL OR account_id=?1) AND attempt_id IS NULL AND state IN ('awaiting_approval','queued') AND (json_extract(metadata,'$.expires_at')<=?2 OR (state='queued' AND approval_expires_at<=?2)) LIMIT 512";
 fn expire_pending(c: &Connection, account: Option<&str>, now: i64) -> AppResult<()> {
-    let mut statement=c.prepare("SELECT account_id,id FROM send_outbox WHERE (?1 IS NULL OR account_id=?1) AND attempt_id IS NULL AND state IN ('awaiting_approval','queued') AND (json_extract(metadata,'$.expires_at')<=?2 OR (state='queued' AND approval_expires_at<=?2)) LIMIT 512").map_err(|_|AppError::internal())?;
+    let mut statement=c.prepare_cached(EXPIRED_ROWS).map_err(|_|AppError::internal())?;
     let ids = statement
         .query_map(params![account, now], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
@@ -124,7 +113,7 @@ fn expire_pending(c: &Connection, account: Option<&str>, now: i64) -> AppResult<
         .map_err(|_| AppError::internal())?;
     drop(statement);
     for (account, id) in ids {
-        let (mut status, _) = load(c, &account, &id)?;
+        let mut status = load_status(c, &account, &id)?;
         status.state = SendState::Expired;
         status.updated_at = now;
         save(c, &status)?;
@@ -138,6 +127,9 @@ impl SqliteRepository {
         candidate: Option<&[u8]>,
     ) -> AppResult<Option<Vec<u8>>> {
         let mut c = self.connection()?;
+        if candidate.is_none() {
+            return c.query_row("SELECT wrapped_key FROM send_secrets WHERE account_id=?1", [account], |r| r.get(0)).optional().map_err(|_| AppError::internal());
+        }
         let tx = c
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| AppError::internal())?;
@@ -161,23 +153,22 @@ impl SqliteRepository {
     }
     pub(crate) fn next_queued_send_store(&self) -> AppResult<Option<SendStatus>> {
         let mut c = self.connection()?;
-        let tx = c
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|_| AppError::internal())?;
-        expire_pending(&tx, None, Utc::now().timestamp())?;
-        let row: Option<(String, String)> = tx
+        let now = Utc::now().timestamp();
+        let expired = c.query_row(EXPIRED_ROWS, params![None::<&str>, now], |_| Ok(())).optional().map_err(|_| AppError::internal())?.is_some();
+        if expired {
+            let tx = c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|_| AppError::internal())?;
+            expire_pending(&tx, None, now)?;
+            tx.commit().map_err(|_| AppError::internal())?;
+        }
+        let row: Option<(String, String)> = c
             .query_row(
-                "SELECT account_id,id FROM send_outbox WHERE state='queued' AND NOT EXISTS(SELECT 1 FROM send_schedules s WHERE s.outbox_id=send_outbox.id AND s.scheduled_at>?1) ORDER BY rowid LIMIT 1",
-                [Utc::now().timestamp()],
+                "SELECT account_id,id FROM send_outbox WHERE state='queued' AND json_extract(metadata,'$.expires_at')>?1 AND approval_expires_at>?1 AND NOT EXISTS(SELECT 1 FROM send_schedules s WHERE s.outbox_id=send_outbox.id AND s.scheduled_at>?1) ORDER BY rowid LIMIT 1",
+                [now],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()
             .map_err(|_| AppError::internal())?;
-        let result = row
-            .map(|(account, id)| load(&tx, &account, &id).map(|v| v.0))
-            .transpose()?;
-        tx.commit().map_err(|_| AppError::internal())?;
-        Ok(result)
+        row.map(|(account, id)| load_status(&c, &account, &id)).transpose()
     }
     pub(crate) fn create_send_store(&self, data: &ProtectedSend) -> AppResult<SendStatus> {
         let m = &data.metadata;
@@ -204,7 +195,7 @@ impl SqliteRepository {
         authorize(&tx, m)?;
         let existing: Option<String> = tx.query_row("SELECT id FROM send_outbox WHERE account_id=?1 AND creator_id=?2 AND idempotency_digest=?3",params![m.account_id,m.creator_id,m.idempotency_digest],|r|r.get(0)).optional().map_err(|_|AppError::internal())?;
         if let Some(id) = existing {
-            let (status, _) = load(&tx, &m.account_id, &id)?;
+            let status = load_status(&tx, &m.account_id, &id)?;
             if status.metadata.request_digest != m.request_digest
                 || status.metadata.context_digest != m.context_digest
                 || status.metadata.connection_revision != m.connection_revision
@@ -235,18 +226,18 @@ impl SqliteRepository {
             ));
         }
         tx.execute("INSERT INTO send_outbox(id,account_id,creator_id,idempotency_digest,metadata,state,wrapped_key,nonce,ciphertext,updated_at) VALUES(?1,?2,?3,?4,?5,'awaiting_approval',?6,?7,?8,?9)",params![m.id,m.account_id,m.creator_id,m.idempotency_digest,json(m)?,data.wrapped_key,data.nonce,data.ciphertext,now]).map_err(|_|AppError::internal())?;
-        let status = load(&tx, &m.account_id, &m.id)?.0;
+        let status = load_status(&tx, &m.account_id, &m.id)?;
         event(&tx, &status)?;
         tx.commit().map_err(|_| AppError::internal())?;
         Ok(status)
     }
     pub(crate) fn send_status_store(&self, account: &str, id: &str) -> AppResult<SendStatus> {
         let c = self.connection()?;
-        Ok(load(&c, account, id)?.0)
+        Ok(load_status(&c, account, id)?)
     }
     pub(crate) fn send_payload_store(&self, account: &str, id: &str) -> AppResult<ProtectedSend> {
         let c = self.connection()?;
-        Ok(load(&c, account, id)?.1)
+        load_row(&c, account, id, true)?.1.ok_or_else(AppError::internal)
     }
     pub(crate) fn sends_store(&self, account: &str) -> AppResult<Vec<SendStatus>> {
         let c = self.connection()?;
@@ -258,7 +249,7 @@ impl SqliteRepository {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| AppError::internal())?;
         ids.iter()
-            .map(|id| load(&c, account, id).map(|v| v.0))
+            .map(|id| load_status(&c, account, id))
             .collect()
     }
     pub(crate) fn send_by_idempotency_store(
@@ -269,7 +260,7 @@ impl SqliteRepository {
     ) -> AppResult<Option<SendStatus>> {
         let c = self.connection()?;
         let id: Option<String> = c.query_row("SELECT id FROM send_outbox WHERE account_id=?1 AND creator_id=?2 AND idempotency_digest=?3", params![account,creator,digest], |r|r.get(0)).optional().map_err(|_|AppError::internal())?;
-        id.map(|id| load(&c, account, &id).map(|v| v.0)).transpose()
+        id.map(|id| load_status(&c, account, &id)).transpose()
     }
     pub(crate) fn send_history_page_store(
         &self,
@@ -318,7 +309,7 @@ impl SqliteRepository {
         };
         let data = ids
             .iter()
-            .map(|(_, id)| load(&c, account, id).map(|v| v.0))
+            .map(|(_, id)| load_status(&c, account, id))
             .collect::<AppResult<Vec<_>>>()?;
         Ok(SendPage { data, next_cursor })
     }
@@ -357,7 +348,7 @@ impl SqliteRepository {
         let tx = c
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| AppError::internal())?;
-        let (mut status, _) = load(&tx, account, id)?;
+        let mut status = load_status(&tx, account, id)?;
         authorize(&tx, &status.metadata)?;
         let now = Utc::now().timestamp();
         if status.state != SendState::AwaitingApproval {
@@ -424,7 +415,7 @@ impl SqliteRepository {
         let tx = c
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| AppError::internal())?;
-        let (mut status, _) = load(&tx, account, id)?;
+        let mut status = load_status(&tx, account, id)?;
         if status.state != SendState::Queued {
             return Err(AppError::new(
                 "INVALID_TRANSITION",
@@ -487,7 +478,7 @@ impl SqliteRepository {
         let tx = c
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| AppError::internal())?;
-        let (mut status, _) = load(&tx, account, &receipt.outbox_id)?;
+        let mut status = load_status(&tx, account, &receipt.outbox_id)?;
         if status.attempt_id.as_deref() != Some(&receipt.attempt_id)
             || status.metadata.context_digest != receipt.context_digest
         {
@@ -502,7 +493,11 @@ impl SqliteRepository {
         status.evidence = Some(receipt.evidence);
         let observed_at = Utc::now().timestamp();
         tx.execute("INSERT INTO send_receipts(outbox_id,attempt_id,evidence,protected,observed_at) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(outbox_id,attempt_id,evidence) DO UPDATE SET protected=excluded.protected,observed_at=excluded.observed_at",params![receipt.outbox_id,receipt.attempt_id,name(receipt.evidence)?,receipt.protected,observed_at]).map_err(|_|AppError::internal())?;
-        if changed {
+        let cleared_error = if receipt.evidence != SendEvidence::Unknown {
+            tx.execute("DELETE FROM send_failures WHERE outbox_id=?1", [&receipt.outbox_id]).map_err(|_|AppError::internal())? != 0
+        } else { false };
+        if cleared_error { status.error_code = None; }
+        if changed || cleared_error {
             status.updated_at = observed_at;
             save(&tx, &status)?;
         }
@@ -512,12 +507,12 @@ impl SqliteRepository {
     pub(crate) fn send_receipt_store(&self, account: &str, id: &str) -> AppResult<Option<Vec<u8>>> {
         self.connection()?.query_row("SELECT r.protected FROM send_receipts r JOIN send_outbox o ON o.id=r.outbox_id WHERE o.account_id=?1 AND o.id=?2 ORDER BY r.observed_at DESC,r.rowid DESC LIMIT 1",params![account,id],|r|r.get(0)).optional().map_err(|_|AppError::internal())
     }
-    pub(crate) fn cancel_send_store(&self, account: &str, id: &str) -> AppResult<SendStatus> {
+    pub(crate) fn cancel_send_store(&self, account: &str, id: &str, code: Option<&str>) -> AppResult<SendStatus> {
         let mut c = self.connection()?;
         let tx = c
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| AppError::internal())?;
-        let (mut status, _) = load(&tx, account, id)?;
+        let mut status = load_status(&tx, account, id)?;
         if !matches!(
             status.state,
             SendState::AwaitingApproval | SendState::Queued
@@ -526,6 +521,11 @@ impl SqliteRepository {
                 "INVALID_TRANSITION",
                 "已提交或未知任务不能取消或重发",
             ));
+        }
+        if let Some(code) = code {
+            tx.execute("INSERT INTO send_failures(outbox_id,error_code) VALUES(?1,?2)", params![id, code])
+                .map_err(|_| AppError::internal())?;
+            status.error_code = Some(code.to_owned());
         }
         status.state = SendState::Canceled;
         status.updated_at = Utc::now().timestamp();
@@ -538,12 +538,13 @@ impl SqliteRepository {
         account: &str,
         id: &str,
         attempt: &str,
+        code: &str,
     ) -> AppResult<SendStatus> {
         let mut c = self.connection()?;
         let tx = c
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| AppError::internal())?;
-        let (mut status, _) = load(&tx, account, id)?;
+        let mut status = load_status(&tx, account, id)?;
         if status.attempt_id.as_deref() != Some(attempt)
             || !matches!(status.state, SendState::Submitting | SendState::Unknown)
         {
@@ -551,6 +552,14 @@ impl SqliteRepository {
         }
         status.state = SendState::Unknown;
         status.evidence = Some(SendEvidence::Unknown);
+        // Persist only a bounded machine code, never provider messages or payloads.
+        let code = if !code.is_empty() && code.len() <= 64 && code.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_') {
+            code
+        } else {
+            "PROVIDER_SUBMIT_FAILED"
+        };
+        tx.execute("INSERT INTO send_failures(outbox_id,error_code) VALUES(?1,?2) ON CONFLICT(outbox_id) DO UPDATE SET error_code=excluded.error_code", params![id, code]).map_err(|_| AppError::internal())?;
+        status.error_code = Some(code.to_owned());
         status.updated_at = Utc::now().timestamp();
         save(&tx, &status)?;
         tx.commit().map_err(|_| AppError::internal())?;
@@ -571,7 +580,7 @@ impl SqliteRepository {
             .map_err(|_| AppError::internal())?;
         drop(s);
         for (account, id) in &ids {
-            let (mut status, _) = load(&tx, account, id)?;
+            let mut status = load_status(&tx, account, id)?;
             status.state = SendState::Unknown;
             status.evidence = Some(SendEvidence::Unknown);
             status.updated_at = Utc::now().timestamp();

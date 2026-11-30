@@ -58,10 +58,10 @@ static void voice_on_task(const VoiceLease* lease) {
         const auto receiver=reinterpret_cast<const SmallString*>(object+0xb0);
         const auto receiver_bytes=receiver->capacity<=15?receiver->data:*reinterpret_cast<const char*const*>(receiver->data);
         if(receiver->length!=target.length || receiver->capacity<receiver->length || !receiver_bytes || std::memcmp(receiver_bytes,p.target,target.length))__leave;
-        const auto copied=reinterpret_cast<SmallString*>(object+0x758);
+        const auto copied=reinterpret_cast<SmallString*>(object+(core_profile_id==15?0x6e8:0x758));
         const auto copied_bytes=copied->capacity<=15?copied->data:*reinterpret_cast<char**>(copied->data);
         if(copied->length!=payload.length || copied->capacity<copied->length || !copied_bytes ||
-           std::memcmp(copied_bytes,lease->stage->bytes.data(),payload.length) || *reinterpret_cast<uint32_t*>(object+0x778)!=duration)__leave;
+           std::memcmp(copied_bytes,lease->stage->bytes.data(),payload.length) || *reinterpret_cast<uint32_t*>(object+(core_profile_id==15?0x708:0x778))!=duration)__leave;
         if((!same_account(p.account) || !target_allowed(p)) || closing || uint64_t(std::time(nullptr))>=p.deadline || WaitForSingleObject(controller,0)!=WAIT_TIMEOUT)__leave;
         if(lease->probe) {evidence=6;__leave;}
         reinterpret_cast<Service>(core_address(core_base,0x36c740))(context.object,&service);

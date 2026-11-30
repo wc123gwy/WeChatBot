@@ -59,22 +59,28 @@ impl From<AppError> for ApiError {
 }
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let status = match self.0.code.as_str() {
+        let mut error = self.0;
+        if matches!(error.code.as_str(), "BUSY" | "RECEIVED_MEDIA_BUSY" | "UPDATE_IN_PROGRESS") {
+            error.retryable = true;
+        }
+        let status = match error.code.as_str() {
             "UNAUTHORIZED" | "AUTH_REVOKED" => StatusCode::UNAUTHORIZED,
             "INVALID_TARGET" | "MENTION_SELECTION_INVALID" | "QUOTE_SOURCE_INVALID" => {
                 StatusCode::BAD_REQUEST
             }
             "IDENTITY_UNVERIFIED"
             | "CONNECTION_CHANGED"
+            | "RECEIVE_CONTEXT_CHANGED"
             | "APPROVAL_EXPIRED"
             | "APPROVAL_MISMATCH"
-            | "CURRENT_CONNECTION_REQUIRED" => StatusCode::CONFLICT,
+            | "CURRENT_CONNECTION_REQUIRED"
+            | "NATIVE_BRIDGE_RESTART_REQUIRED" => StatusCode::CONFLICT,
             "NOT_FOUND" | "OUTBOX_NOT_FOUND" | "RECEIVED_MEDIA_NOT_FOUND" => StatusCode::NOT_FOUND,
             "FORBIDDEN" | "ORIGIN_REJECTED" => StatusCode::FORBIDDEN,
-            "API_PAUSED" | "NATIVE_DISCONNECTED" | "NATIVE_NOT_CONNECTED" | "NATIVE_COMPONENT_UNAVAILABLE" => {
+            "API_PAUSED" | "UPDATE_IN_PROGRESS" | "NATIVE_DISCONNECTED" | "NATIVE_NOT_CONNECTED" | "NATIVE_COMPONENT_UNAVAILABLE" => {
                 StatusCode::SERVICE_UNAVAILABLE
             }
-            "WECHAT_SETTINGS_UNAVAILABLE" | "CAPABILITY_NOT_IMPLEMENTED" | "LIVE_QUERY_UNAVAILABLE" | "SCHEDULING_UNAVAILABLE" => {
+            "WECHAT_SETTINGS_UNAVAILABLE" | "NATIVE_FEATURE_UNAVAILABLE" | "NATIVE_ADAPTER_PENDING" | "NATIVE_BUILD_UNSUPPORTED" | "CAPABILITY_NOT_IMPLEMENTED" | "LIVE_QUERY_UNAVAILABLE" | "SCHEDULING_UNAVAILABLE" => {
                 StatusCode::NOT_IMPLEMENTED
             }
             "INVALID_ARGUMENT"
@@ -120,7 +126,7 @@ impl IntoResponse for ApiError {
         };
         (
             status,
-            Json(json!({"error": self.0, "request_id": Uuid::new_v4()})),
+            Json(json!({"error": error, "request_id": Uuid::new_v4()})),
         )
             .into_response()
     }
@@ -403,6 +409,10 @@ async fn authenticate(State(state): State<ApiState>, mut request: Request, next:
         .and_then(|token| state.application.authenticate(token).map_err(Into::into));
     match principal {
         Ok(principal) => {
+            let _work = match state.application.begin_background_work() {
+                Ok(work) => work,
+                Err(e) => return ApiError(e).into_response(),
+            };
             request.extensions_mut().insert(principal);
             let mut response = next.run(request).await;
             response.headers_mut().insert(

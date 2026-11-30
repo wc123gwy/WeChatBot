@@ -139,6 +139,8 @@ pub struct Application {
     setup_guard: std::sync::Mutex<()>,
     setup_active: AtomicBool,
     send_guard: std::sync::Mutex<()>,
+    update_gate: tokio::sync::RwLock<()>,
+    send_ready: tokio::sync::Notify,
     settings_guard: std::sync::Mutex<()>,
     receive_guard: std::sync::Mutex<()>,
     backfill_guard: std::sync::Mutex<()>,
@@ -172,6 +174,8 @@ impl Application {
             setup_guard: std::sync::Mutex::new(()),
             setup_active: AtomicBool::new(false),
             send_guard: std::sync::Mutex::new(()),
+            update_gate: tokio::sync::RwLock::new(()),
+            send_ready: tokio::sync::Notify::new(),
             settings_guard: std::sync::Mutex::new(()),
             receive_guard: std::sync::Mutex::new(()),
             backfill_guard: std::sync::Mutex::new(()),
@@ -190,6 +194,15 @@ impl Application {
         }
     }
 
+    pub fn begin_background_work(&self) -> AppResult<tokio::sync::RwLockReadGuard<'_, ()>> {
+        self.update_gate.try_read().map_err(|_| AppError::new("UPDATE_IN_PROGRESS", "WeRC 正在安装更新"))
+    }
+    pub fn pause_background_work(&self) -> Option<tokio::sync::RwLockWriteGuard<'_, ()>> {
+        self.update_gate.try_write().ok()
+    }
+    pub async fn wait_for_send(&self) {
+        self.send_ready.notified().await;
+    }
     pub fn status(&self) -> RuntimeStatus {
         RuntimeStatus {
             product: "WeRC_Mon3trBot".into(),
