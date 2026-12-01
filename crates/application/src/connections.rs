@@ -7,17 +7,39 @@ use werc_domain::{
 use zeroize::Zeroizing;
 
 #[derive(serde::Serialize)]
-pub struct RevealedDatabaseKey {pub salt:Option<String>,pub key_hex:String,pub verified:bool}
-impl Drop for RevealedDatabaseKey {fn drop(&mut self){use zeroize::Zeroize;self.key_hex.zeroize();}}
+pub struct RevealedDatabaseKey {
+    pub salt: Option<String>,
+    pub key_hex: String,
+    pub verified: bool,
+}
+impl Drop for RevealedDatabaseKey {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.key_hex.zeroize();
+    }
+}
 
 impl Application {
     /// Explicit local UI action only. Never included in bootstrap, logs or HTTP responses.
-    pub fn reveal_database_keys_local(&self,account:&str)->AppResult<Vec<RevealedDatabaseKey>>{
+    pub fn reveal_database_keys_local(&self, account: &str) -> AppResult<Vec<RevealedDatabaseKey>> {
         self.ensure_account(account)?;
-        let bytes=self.live_keys_local(account)?;
-        let count=crate::keyring::verified_count(&bytes)?;
-        if count==0{return Ok(vec![RevealedDatabaseKey{salt:None,key_hex:hex::encode(&*bytes),verified:false}]);}
-        Ok(bytes[8..].chunks_exact(80).map(|r|RevealedDatabaseKey{salt:Some(hex::encode(&r[..16])),key_hex:hex::encode(&r[16..48]),verified:true}).collect())
+        let bytes = self.live_keys_local(account)?;
+        let count = crate::keyring::verified_count(&bytes)?;
+        if count == 0 {
+            return Ok(vec![RevealedDatabaseKey {
+                salt: None,
+                key_hex: hex::encode(&*bytes),
+                verified: false,
+            }]);
+        }
+        Ok(bytes[8..]
+            .chunks_exact(80)
+            .map(|r| RevealedDatabaseKey {
+                salt: Some(hex::encode(&r[..16])),
+                key_hex: hex::encode(&r[16..48]),
+                verified: true,
+            })
+            .collect())
     }
     pub fn discover_clients_local(&self) -> AppResult<DiscoveryReport> {
         self.provider.discover()
@@ -77,38 +99,88 @@ impl Application {
         Ok(binding)
     }
     /// Refresh an upgraded executable at the same path without discarding the keyring.
-    pub fn refresh_upgraded_binding_local(&self, account: &str, expected: &ClientInstallation) -> AppResult<ClientBinding> {
+    pub fn refresh_upgraded_binding_local(
+        &self,
+        account: &str,
+        expected: &ClientInstallation,
+    ) -> AppResult<ClientBinding> {
         self.ensure_account(account)?;
         self.ensure_current_connection(account)?;
-        let old = self.repository.bindings()?.into_iter().find(|b| b.account_id == account)
+        let old = self
+            .repository
+            .bindings()?
+            .into_iter()
+            .find(|b| b.account_id == account)
             .ok_or_else(|| AppError::new("CONNECTION_REQUIRED", "请先绑定客户端"))?;
-        if old.installation.id != expected.id || !old.installation.executable_path.eq_ignore_ascii_case(&expected.executable_path) {
-            return Err(AppError::new("CONNECTION_CHANGED", "客户端路径已变化，请手工核对"));
+        if old.installation.id != expected.id
+            || !old
+                .installation
+                .executable_path
+                .eq_ignore_ascii_case(&expected.executable_path)
+        {
+            return Err(AppError::new(
+                "CONNECTION_CHANGED",
+                "客户端路径已变化，请手工核对",
+            ));
         }
-        if old.installation.sha256 == expected.sha256 { return Ok(old); }
-        if !matches!(expected.compatibility.as_str(), "supported" | "native_check_required") {
-            return Err(AppError::new("NATIVE_BUILD_UNSUPPORTED", "更新后的微信版本尚未适配"));
+        if old.installation.sha256 == expected.sha256 {
+            return Ok(old);
+        }
+        if !matches!(
+            expected.compatibility.as_str(),
+            "supported" | "native_check_required"
+        ) {
+            return Err(AppError::new(
+                "NATIVE_BUILD_UNSUPPORTED",
+                "更新后的微信版本尚未适配",
+            ));
         }
         let current = self.provider.inspect(&expected.executable_path)?;
-        if current.id != expected.id || current.sha256 != expected.sha256 || current.version != expected.version || !matches!(current.compatibility.as_str(), "supported" | "native_check_required") {
-            return Err(AppError::new("CLIENT_CHANGED", "微信程序在检查期间发生变化"));
+        if current.id != expected.id
+            || current.sha256 != expected.sha256
+            || current.version != expected.version
+            || !matches!(
+                current.compatibility.as_str(),
+                "supported" | "native_check_required"
+            )
+        {
+            return Err(AppError::new(
+                "CLIENT_CHANGED",
+                "微信程序在检查期间发生变化",
+            ));
         }
         let revision = self.repository.key_revision(account)?;
         let saved = self.repository.protected_key(account)?;
-        let new_key = saved.as_ref().map(|(old_key, _)| -> AppResult<Vec<u8>> {
-            let old_context = format!("WeRC/key/v1/{account}/{}", old.installation.sha256);
-            let new_context = format!("WeRC/key/v1/{account}/{}", current.sha256);
-            let clear = Zeroizing::new(self.provider.unprotect_key(&old_context, old_key)?);
-            let protected = self.provider.protect_key(&new_context, &clear)?;
-            let verified = Zeroizing::new(self.provider.unprotect_key(&new_context, &protected)?);
-            if verified.as_slice() != clear.as_slice() {
-                return Err(AppError::new("KEY_PROTECTION_FAILED", "密钥迁移校验失败"));
-            }
-            Ok(protected)
-        }).transpose()?;
+        let new_key = saved
+            .as_ref()
+            .map(|(old_key, _)| -> AppResult<Vec<u8>> {
+                let old_context = format!("WeRC/key/v1/{account}/{}", old.installation.sha256);
+                let new_context = format!("WeRC/key/v1/{account}/{}", current.sha256);
+                let clear = Zeroizing::new(self.provider.unprotect_key(&old_context, old_key)?);
+                let protected = self.provider.protect_key(&new_context, &clear)?;
+                let verified =
+                    Zeroizing::new(self.provider.unprotect_key(&new_context, &protected)?);
+                if verified.as_slice() != clear.as_slice() {
+                    return Err(AppError::new("KEY_PROTECTION_FAILED", "密钥迁移校验失败"));
+                }
+                Ok(protected)
+            })
+            .transpose()?;
         let now = Utc::now().to_rfc3339();
-        let new = ClientBinding { account_id: account.into(), installation: current, bound_at: now.clone(), checked_at: now, validation: "metadata_only".into() };
-        self.repository.refresh_binding_preserving_key(&old, &new, saved.as_ref().map(|(v, _)| v.as_slice()), new_key.as_deref(), revision)?;
+        let new = ClientBinding {
+            account_id: account.into(),
+            installation: current,
+            bound_at: now.clone(),
+            checked_at: now,
+            validation: "metadata_only".into(),
+        };
+        self.repository.refresh_binding_preserving_key(
+            &old,
+            &new,
+            saved.as_ref().map(|(v, _)| v.as_slice()),
+            new_key.as_deref(),
+            revision,
+        )?;
         Ok(new)
     }
     pub fn unbind_client_local(&self, account: &str) -> AppResult<()> {
@@ -176,20 +248,43 @@ impl Application {
         self.acquire_database_key_inner(account, process_id, database, None)
     }
     pub fn acquire_database_key_cancellable_local(
-        &self, account: &str, process_id: u32, database: &str, confirmed: bool,
-        request: &str, timeout_seconds: u64, progress: &(dyn Fn(u64) + Send + Sync),
+        &self,
+        account: &str,
+        process_id: u32,
+        database: &str,
+        confirmed: bool,
+        request: &str,
+        timeout_seconds: u64,
+        progress: &(dyn Fn(u64) + Send + Sync),
     ) -> AppResult<KeyStatus> {
-        if !confirmed { return Err(AppError::new("CONSENT_REQUIRED", "取钥需要确认只读指定进程和数据库第一页")); }
-        if !(1..=30).contains(&timeout_seconds) { return Err(AppError::new("INVALID_ARGUMENT", "扫描时间应为1—30秒")); }
+        if !confirmed {
+            return Err(AppError::new(
+                "CONSENT_REQUIRED",
+                "取钥需要确认只读指定进程和数据库第一页",
+            ));
+        }
+        if !(1..=30).contains(&timeout_seconds) {
+            return Err(AppError::new("INVALID_ARGUMENT", "扫描时间应为1—30秒"));
+        }
         self.ensure_account(account)?;
-        let _guard = self.history_guard.try_lock().map_err(|_| AppError::new("BUSY", "已有来源操作正在执行"))?;
+        let _guard = self
+            .history_guard
+            .try_lock()
+            .map_err(|_| AppError::new("BUSY", "已有来源操作正在执行"))?;
         let lease = self.browse_lease(request)?;
-        let control = crate::ports::KeyScanControl { cancel: &lease.cancel, deadline: std::time::Instant::now() + std::time::Duration::from_secs(timeout_seconds), progress };
+        let control = crate::ports::KeyScanControl {
+            cancel: &lease.cancel,
+            deadline: std::time::Instant::now() + std::time::Duration::from_secs(timeout_seconds),
+            progress,
+        };
         control.check()?;
         self.acquire_database_key_inner(account, process_id, database, Some(&control))
     }
     fn acquire_database_key_inner(
-        &self, account: &str, process_id: u32, database: &str,
+        &self,
+        account: &str,
+        process_id: u32,
+        database: &str,
         control: Option<&crate::ports::KeyScanControl<'_>>,
     ) -> AppResult<KeyStatus> {
         let binding = self
@@ -210,8 +305,16 @@ impl Application {
             })
             .transpose()?;
         let acquired = match control {
-            Some(control) => self.provider.acquire_database_key_controlled(&binding.installation, process_id, database, control)?,
-            None => self.provider.acquire_database_key(&binding.installation, process_id, database)?,
+            Some(control) => self.provider.acquire_database_key_controlled(
+                &binding.installation,
+                process_id,
+                database,
+                control,
+            )?,
+            None => {
+                self.provider
+                    .acquire_database_key(&binding.installation, process_id, database)?
+            }
         };
         let payload = crate::keyring::merge(previous.as_deref().map(Vec::as_slice), &acquired)?;
         let protected = self.provider.protect_key(&context, &payload)?;
@@ -222,7 +325,9 @@ impl Application {
                 "密钥集保护回读不一致",
             ));
         }
-        if let Some(control) = control { control.check()?; }
+        if let Some(control) = control {
+            control.check()?;
+        }
         self.repository
             .store_acquired_key(&binding, &protected, revision)?;
         self.key_status_local(account)

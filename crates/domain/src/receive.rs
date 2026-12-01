@@ -28,7 +28,10 @@ fn is_text_type(v: &u32) -> bool {
     *v == 1
 }
 pub fn observed_type(v: u32) -> bool {
-    matches!(v, 1 | 3 | 34 | 37 | 42 | 43 | 47 | 48 | 49 | 50 | 62 | 10000 | 10002)
+    matches!(
+        v,
+        1 | 3 | 34 | 37 | 42 | 43 | 47 | 48 | 49 | 50 | 62 | 10000 | 10002
+    )
 }
 impl ReceivedText {
     pub fn valid_content(&self) -> bool {
@@ -152,7 +155,7 @@ pub struct ReceivedTextRow {
     /// Product-local page position, not a Weixin server sequence.
     pub position: i64,
     pub payload: ReceivedTextPayload,
-    #[serde(skip_serializing_if="Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub card: Option<crate::message_card::DisplayContent>,
 }
 #[derive(Serialize)]

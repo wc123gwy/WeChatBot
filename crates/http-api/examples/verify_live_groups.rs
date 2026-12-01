@@ -165,18 +165,55 @@ fn run(
             {
                 return Err(error("GROUP_BINDING_FAILED"));
             }
-            let mut matched_pins=0usize;
-            if let Some(pins)=&first.cached_pins {
+            let mut matched_pins = 0usize;
+            if let Some(pins) = &first.cached_pins {
                 use werc_application::live_conversation::ConversationCommand as Command;
-                let mut conversation=app.live_multi_conversation_local(&account,Command::Open{parent_view_id:view.view_id.clone(),username:row.anchor.username.clone()},"owned-group-pin-open")?.ok_or_else(||error("GROUP_PIN_VIEW_MISSING"))?;
+                let mut conversation = app
+                    .live_multi_conversation_local(
+                        &account,
+                        Command::Open {
+                            parent_view_id: view.view_id.clone(),
+                            username: row.anchor.username.clone(),
+                        },
+                        "owned-group-pin-open",
+                    )?
+                    .ok_or_else(|| error("GROUP_PIN_VIEW_MISSING"))?;
                 for pin in pins {
-                    let signed=(pin.server_id.parse::<u64>().map_err(|_|error("GROUP_PIN_INVALID_ID"))? as i64).to_string();
-                    let mut query=werc_domain::live::LiveMessageQuery::default();query.server_id=Some(signed.clone());
-                    conversation=app.live_multi_conversation_local(&account,Command::Find{view_id:conversation.messages.view_id.clone(),query},"group-pin-exact-find")?.ok_or_else(||error("GROUP_PIN_FIND_MISSING"))?;
-                    if conversation.messages.rows.iter().any(|r|r.message.server_id.as_deref()!=Some(signed.as_str())) {return Err(error("GROUP_PIN_IDENTITY_MISMATCH"));}
-                    matched_pins+=usize::from(!conversation.messages.rows.is_empty());
+                    let signed = (pin
+                        .server_id
+                        .parse::<u64>()
+                        .map_err(|_| error("GROUP_PIN_INVALID_ID"))?
+                        as i64)
+                        .to_string();
+                    let mut query = werc_domain::live::LiveMessageQuery::default();
+                    query.server_id = Some(signed.clone());
+                    conversation = app
+                        .live_multi_conversation_local(
+                            &account,
+                            Command::Find {
+                                view_id: conversation.messages.view_id.clone(),
+                                query,
+                            },
+                            "group-pin-exact-find",
+                        )?
+                        .ok_or_else(|| error("GROUP_PIN_FIND_MISSING"))?;
+                    if conversation
+                        .messages
+                        .rows
+                        .iter()
+                        .any(|r| r.message.server_id.as_deref() != Some(signed.as_str()))
+                    {
+                        return Err(error("GROUP_PIN_IDENTITY_MISMATCH"));
+                    }
+                    matched_pins += usize::from(!conversation.messages.rows.is_empty());
                 }
-                app.live_multi_conversation_local(&account,Command::Clear{view_id:conversation.messages.view_id.clone()},"owned-group-pin-clear")?;
+                app.live_multi_conversation_local(
+                    &account,
+                    Command::Clear {
+                        view_id: conversation.messages.view_id.clone(),
+                    },
+                    "owned-group-pin-clear",
+                )?;
             }
             reports.push(serde_json::json!({"cached_pins_known":first.cached_pins.is_some(),"cached_pins":first.cached_pins.as_ref().map(|p|p.len()),"pins_matched_in_selected_sources":matched_pins,"first_rows":first.rows.len(),"second_rows":second.as_ref().map(|p|p.rows.len()),"resolved":first.rows.iter().filter(|r|r.anchor.username.is_some()).count(),"with_display_name":first.rows.iter().filter(|r|r.nickname.is_some()||r.remark.is_some()).count(),"group_nicknames":first.rows.iter().filter(|r|r.group_nickname.is_some()).count(),"local_owner_recorded":first.owner_username.is_some(),"complete_server_membership":first.complete_server_membership}));
             if reports.len() == 1 {
@@ -216,7 +253,9 @@ fn main() {
         &args[5],
     ) {
         Ok(v) => v,
-        Err(e) => serde_json::json!({"passed":false,"error":e.code,"message":e.message,"messages_sent":false}),
+        Err(e) => {
+            serde_json::json!({"passed":false,"error":e.code,"message":e.message,"messages_sent":false})
+        }
     };
     let mut f = std::fs::OpenOptions::new()
         .write(true)

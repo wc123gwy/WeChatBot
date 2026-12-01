@@ -3,19 +3,32 @@ use super::*;
 use std::{io::Cursor, os::windows::process::CommandExt, path::Path, process::Command};
 
 pub(super) fn startup_directory() -> std::io::Result<Option<PathBuf>> {
-    let Some(value) = std::env::var_os("WERC_PORTABLE_UPDATE_DIR") else { return Ok(None); };
+    let Some(value) = std::env::var_os("WERC_PORTABLE_UPDATE_DIR") else {
+        return Ok(None);
+    };
     let directory = std::fs::canonicalize(value)?;
     let program = std::env::current_exe()?.canonicalize()?;
-    let name = directory.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    let name = directory
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
     if directory.parent() != program.parent().and_then(Path::parent)
-        || !name.strip_prefix(".werc-update-").is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+        || !name
+            .strip_prefix(".werc-update-")
+            .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
         || !super::super::storage::ordinary(&std::fs::symlink_metadata(&directory)?)
-    { return Err(std::io::ErrorKind::InvalidInput.into()); }
+    {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
     Ok(Some(directory))
 }
 
 pub(super) fn startup_marker(directory: &Path, name: &str) -> std::io::Result<()> {
-    std::fs::OpenOptions::new().write(true).create_new(true).open(directory.join(name))?.sync_all()
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(directory.join(name))?
+        .sync_all()
 }
 
 pub(super) fn is_portable() -> bool {
@@ -103,7 +116,11 @@ pub(super) fn stage(app: &tauri::AppHandle, version: &str, bytes: &[u8]) -> AppR
         .unwrap_or(app.path().app_local_data_dir().map_err(|_| failed())?);
     let resolved = profile.canonicalize().map_err(|_| failed())?;
     let program = current.canonicalize().map_err(|_| failed())?;
-    let active = app.state::<storage_location::Locations>().data.canonicalize().map_err(|_| failed())?;
+    let active = app
+        .state::<storage_location::Locations>()
+        .data
+        .canonicalize()
+        .map_err(|_| failed())?;
     if resolved.starts_with(&program) || active.starts_with(&program) {
         return Err(error(
             "UPDATE_DATA_IN_PROGRAM",

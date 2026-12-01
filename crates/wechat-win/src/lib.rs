@@ -1,14 +1,12 @@
+mod articles;
 pub mod asr;
 pub mod cuda_devices;
-pub mod sherpa_asr;
-mod articles;
 pub mod data_sources;
 pub mod discovery;
-pub mod native_profiles;
 mod emoticon_cache;
+pub mod image_cache;
 pub mod key_acquisition;
 pub mod keys;
-pub mod image_cache;
 #[cfg(windows)]
 pub mod live_reader;
 #[cfg(windows)]
@@ -17,8 +15,11 @@ pub mod live_source;
 pub mod managed_messages;
 #[cfg(windows)]
 pub mod native_messages;
+pub mod native_profiles;
 pub mod reader;
+pub mod screen_capture;
 pub mod setup;
+pub mod sherpa_asr;
 #[cfg(windows)]
 pub mod voice_codec;
 
@@ -32,11 +33,37 @@ use werc_domain::{
 pub struct WindowsWechatProvider;
 
 impl CapabilityProvider for WindowsWechatProvider {
-    fn decode_image_cache(&self,sample:&[u8],key:&werc_domain::connection::ImageCacheKey,cancel:&std::sync::atomic::AtomicBool)->AppResult<zeroize::Zeroizing<Vec<u8>>>{image_cache::decode(sample,key,cancel)}
-    fn fetch_contact_avatar(&self,_account:&str,url:&str,cancel:&std::sync::atomic::AtomicBool)->AppResult<zeroize::Zeroizing<Vec<u8>>>{crate::articles::fetch_avatar(url,cancel)}
-    fn fetch_article_image(&self,_account:&str,url:&str,cancel:&std::sync::atomic::AtomicBool)->AppResult<werc_domain::articles::ArticleImageBytes>{crate::articles::fetch_image(url,cancel)}
-    fn fetch_article(&self,_account:&str,url:&str,cancel:&std::sync::atomic::AtomicBool)->AppResult<werc_domain::articles::Article>{
-        articles::fetch_public(url,cancel)
+    fn decode_image_cache(
+        &self,
+        sample: &[u8],
+        key: &werc_domain::connection::ImageCacheKey,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> AppResult<zeroize::Zeroizing<Vec<u8>>> {
+        image_cache::decode(sample, key, cancel)
+    }
+    fn fetch_contact_avatar(
+        &self,
+        _account: &str,
+        url: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> AppResult<zeroize::Zeroizing<Vec<u8>>> {
+        crate::articles::fetch_avatar(url, cancel)
+    }
+    fn fetch_article_image(
+        &self,
+        _account: &str,
+        url: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> AppResult<werc_domain::articles::ArticleImageBytes> {
+        crate::articles::fetch_image(url, cancel)
+    }
+    fn fetch_article(
+        &self,
+        _account: &str,
+        url: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> AppResult<werc_domain::articles::Article> {
+        articles::fetch_public(url, cancel)
     }
     fn asr_status(&self) -> AppResult<werc_domain::asr::AsrStatus> {
         asr::status()
@@ -85,7 +112,10 @@ impl CapabilityProvider for WindowsWechatProvider {
         key_acquisition::database_salt(path)
     }
     fn acquire_database_key_controlled(
-        &self, installation: &ClientInstallation, process_id: u32, database: &str,
+        &self,
+        installation: &ClientInstallation,
+        process_id: u32,
+        database: &str,
         control: &werc_application::ports::KeyScanControl<'_>,
     ) -> AppResult<werc_domain::connection::AcquiredDatabaseKey> {
         key_acquisition::acquire_controlled(installation, process_id, database, control)
@@ -130,14 +160,8 @@ impl CapabilityProvider for WindowsWechatProvider {
                 "wechat.discover",
                 "尚未取得本机微信精确版本与来源路径的授权验证",
             ),
-            (
-                "keys.acquire",
-                "当前平台不支持自动准备微信历史来源",
-            ),
-            (
-                "keys.import",
-                "当前平台不支持导入微信来源密钥",
-            ),
+            ("keys.acquire", "当前平台不支持自动准备微信历史来源"),
+            ("keys.import", "当前平台不支持导入微信来源密钥"),
             (
                 "messages.read",
                 "微信数据库解密参数、布局与 WAL 一致性尚待验证",
@@ -171,14 +195,18 @@ impl CapabilityProvider for WindowsWechatProvider {
             if let Some(acquisition) = pending.iter_mut().find(|c| c.id == "keys.acquire") {
                 acquisition.evidence = Evidence::Implemented;
                 acquisition.availability = Availability::NeedsSetup;
-                acquisition.reason = "连接已登录的受支持微信后，可自动准备本机消息来源；具体结果以来源读取为准".into();
+                acquisition.reason =
+                    "连接已登录的受支持微信后，可自动准备本机消息来源；具体结果以来源读取为准"
+                        .into();
                 acquisition.execution_mode = Some("local_read_only".into());
                 acquisition.requires_user_action = true;
             }
             if let Some(import) = pending.iter_mut().find(|c| c.id == "keys.import") {
                 import.evidence = Evidence::Implemented;
                 import.availability = Availability::NeedsSetup;
-                import.reason = "绑定本机来源后可手工导入，使用 Windows DPAPI 保存；能否解密由来源读取验证".into();
+                import.reason =
+                    "绑定本机来源后可手工导入，使用 Windows DPAPI 保存；能否解密由来源读取验证"
+                        .into();
                 import.execution_mode = Some("local".into());
                 import.requires_user_action = true;
             }

@@ -46,11 +46,17 @@ async fn configurable_token_expiration_and_revocation() {
         )
     };
     for seconds in [0, -1, i64::MAX] {
-        assert_eq!(issue(TokenValidity::Timed { seconds }).unwrap_err().code, "INVALID_ARGUMENT");
+        assert_eq!(
+            issue(TokenValidity::Timed { seconds }).unwrap_err().code,
+            "INVALID_ARGUMENT"
+        );
     }
     let permanent = issue(TokenValidity::Permanent).unwrap();
     let short = issue(TokenValidity::Timed { seconds: 2 }).unwrap();
-    let longer = issue(TokenValidity::Timed { seconds: 91 * 86_400 }).unwrap();
+    let longer = issue(TokenValidity::Timed {
+        seconds: 91 * 86_400,
+    })
+    .unwrap();
     assert_ne!(longer.info.expires_at, permanent.info.expires_at);
     let created = chrono::DateTime::parse_from_rfc3339(&short.info.created_at).unwrap();
     let expires = chrono::DateTime::parse_from_rfc3339(&short.info.expires_at).unwrap();

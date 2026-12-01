@@ -40,12 +40,20 @@ impl NativeFileHelperProvider {
     ) -> AppResult<Packet> {
         self.dispatch_moment_content(s, images, None, probe, visibility)
     }
-    fn dispatch_moment_content(&self, s: &TextSubmission<'_>, images: &[MomentImage<'_>],
-        video: Option<(&VideoSendAsset, &[u8])>, probe: bool, visibility: MomentVisibility) -> AppResult<Packet> {
+    fn dispatch_moment_content(
+        &self,
+        s: &TextSubmission<'_>,
+        images: &[MomentImage<'_>],
+        video: Option<(&VideoSendAsset, &[u8])>,
+        probe: bool,
+        visibility: MomentVisibility,
+    ) -> AppResult<Packet> {
         if let Some((asset, bytes)) = video {
-            if images.len() != 1 || bytes.len() != asset.file.size
+            if images.len() != 1
+                || bytes.len() != asset.file.size
                 || hex::encode(Sha256::digest(bytes)) != asset.file.sha256
-                || werc_domain::video::inspect_send_mp4(&asset.file.file_name, bytes)? != asset.info {
+                || werc_domain::video::inspect_send_mp4(&asset.file.file_name, bytes)? != asset.info
+            {
                 return Err(error("NATIVE_VIDEO_INVALID"));
             }
         }
@@ -121,7 +129,10 @@ impl NativeFileHelperProvider {
         if let Some((asset, bytes)) = video {
             let mut header = finish.copy(60);
             header.put64(1520, bytes.len() as u64);
-            header.put64(1512, u64::from(asset.info.width) | (u64::from(asset.info.height) << 16));
+            header.put64(
+                1512,
+                u64::from(asset.info.width) | (u64::from(asset.info.height) << 16),
+            );
             header.put32(1500, asset.info.duration_ms as u32);
             header.text(TEXT, 1024, &asset.file.sha256)?;
             channel.exchange(header.copy(60))?;
@@ -137,9 +148,25 @@ impl NativeFileHelperProvider {
         }
         channel.exchange(finish)
     }
-    pub(super) fn publish_video_moment(&self, s: MomentVideoSubmission<'_>, visibility: MomentVisibility) -> AppResult<SendReceipt> {
-        let packet = self.dispatch_moment_content(&s.submission, &[s.cover], Some((s.video, s.bytes)), false, visibility)?;
-        moment_receipt(s.submission.outbox_id, s.submission.attempt_id, s.submission.context_digest, &packet, false)
+    pub(super) fn publish_video_moment(
+        &self,
+        s: MomentVideoSubmission<'_>,
+        visibility: MomentVisibility,
+    ) -> AppResult<SendReceipt> {
+        let packet = self.dispatch_moment_content(
+            &s.submission,
+            &[s.cover],
+            Some((s.video, s.bytes)),
+            false,
+            visibility,
+        )?;
+        moment_receipt(
+            s.submission.outbox_id,
+            s.submission.attempt_id,
+            s.submission.context_digest,
+            &packet,
+            false,
+        )
     }
     pub(super) fn publish_moment(
         &self,
@@ -218,12 +245,23 @@ impl NativeFileHelperProvider {
     ) -> AppResult<(u32, u32)> {
         self.probe_moment_content(text, images, None, visibility)
     }
-    pub fn probe_video_moment(&self, text: &str, cover: MomentImage<'_>, video: &VideoSendAsset,
-        bytes: &[u8], visibility: MomentVisibility) -> AppResult<(u32, u32)> {
+    pub fn probe_video_moment(
+        &self,
+        text: &str,
+        cover: MomentImage<'_>,
+        video: &VideoSendAsset,
+        bytes: &[u8],
+        visibility: MomentVisibility,
+    ) -> AppResult<(u32, u32)> {
         self.probe_moment_content(text, &[cover], Some((video, bytes)), visibility)
     }
-    fn probe_moment_content(&self, text: &str, images: &[MomentImage<'_>], video: Option<(&VideoSendAsset, &[u8])>,
-        visibility: MomentVisibility) -> AppResult<(u32, u32)> {
+    fn probe_moment_content(
+        &self,
+        text: &str,
+        images: &[MomentImage<'_>],
+        video: Option<(&VideoSendAsset, &[u8])>,
+        visibility: MomentVisibility,
+    ) -> AppResult<(u32, u32)> {
         let context = self.resolve_send_context(&self.account_id, &self.context.sender_id)?;
         let mut random = [0u8; 16];
         getrandom::fill(&mut random).map_err(|_| AppError::internal())?;

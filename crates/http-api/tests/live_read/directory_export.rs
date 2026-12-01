@@ -1,28 +1,107 @@
 use super::*;
 use werc_application::directory_export::*;
 #[test]
-fn contact_avatar_survives_reopen_backup_and_relative_directory_bundle(){
-    use std::io::{Read,Cursor};
-    let f=Fixture::new();let view=f.prepare().unwrap();
-    let avatar=f.app.contact_avatar_local(&f.account,&view.view_id,"owned-contact-201","owned-avatar-read").unwrap();
-    let bytes=avatar.bytes().unwrap();
-    let app=Application::new(f.repo.clone(),f.reader.clone());
-    let same=app.contact_avatar_local(&f.account,&view.view_id,"owned-contact-201","owned-avatar-other-view");
+fn contact_avatar_survives_reopen_backup_and_relative_directory_bundle() {
+    use std::io::{Cursor, Read};
+    let f = Fixture::new();
+    let view = f.prepare().unwrap();
+    let avatar = f
+        .app
+        .contact_avatar_local(
+            &f.account,
+            &view.view_id,
+            "owned-contact-201",
+            "owned-avatar-read",
+        )
+        .unwrap();
+    let bytes = avatar.bytes().unwrap();
+    let app = Application::new(f.repo.clone(), f.reader.clone());
+    let same = app.contact_avatar_local(
+        &f.account,
+        &view.view_id,
+        "owned-contact-201",
+        "owned-avatar-other-view",
+    );
     assert!(same.is_err()); // View leases belong to the application that created them.
-    let selection=DirectorySelection::Contacts{search_query:None,categories:vec![]};
-    let output=f.app.export_live_directory_local(&f.account,&view.view_id,&selection,DirectoryFormat::Zip,"owned-avatar-export",Ok).unwrap();
-    assert_eq!(output.summary.avatars_written,1);
-    let mut zip=zip::ZipArchive::new(Cursor::new(output.bytes.to_vec())).unwrap();
-    let mut text=String::new();zip.by_name("avatars.json").unwrap().read_to_string(&mut text).unwrap();
-    let manifest:serde_json::Value=serde_json::from_str(&text).unwrap();
-    let row=manifest.as_array().unwrap().iter().find(|v|v["status"]=="saved").unwrap();let path=row["path"].as_str().unwrap();assert!(path.starts_with("avatars/")&&!path.contains(".."));
-    let mut restored=vec![];zip.by_name(path).unwrap().read_to_end(&mut restored).unwrap();assert_eq!(restored,*bytes);
-    let mut backup=vec![];f.app.backup_library_local(&f.account,"owned-avatar-password","owned-avatar-backup",&mut backup).unwrap();
-    let other=Fixture::new();other.app.restore_library_local(&other.account,"owned-avatar-password","owned-avatar-restore",&mut Cursor::new(backup)).unwrap();
-    let parent=other.prepare().unwrap();
-    let output=other.app.export_live_directory_local(&other.account,&parent.view_id,&selection,DirectoryFormat::Zip,"owned-avatar-restored-export",Ok).unwrap();
-    assert_eq!(output.summary.avatars_written,1);
-    assert!(f.app.contact_avatar_local(&f.account,&view.view_id,"unknown-contact","owned-avatar-missing").is_err());
+    let selection = DirectorySelection::Contacts {
+        search_query: None,
+        categories: vec![],
+    };
+    let output = f
+        .app
+        .export_live_directory_local(
+            &f.account,
+            &view.view_id,
+            &selection,
+            DirectoryFormat::Zip,
+            "owned-avatar-export",
+            Ok,
+        )
+        .unwrap();
+    assert_eq!(output.summary.avatars_written, 1);
+    let mut zip = zip::ZipArchive::new(Cursor::new(output.bytes.to_vec())).unwrap();
+    let mut text = String::new();
+    zip.by_name("avatars.json")
+        .unwrap()
+        .read_to_string(&mut text)
+        .unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let row = manifest
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["status"] == "saved")
+        .unwrap();
+    let path = row["path"].as_str().unwrap();
+    assert!(path.starts_with("avatars/") && !path.contains(".."));
+    let mut restored = vec![];
+    zip.by_name(path)
+        .unwrap()
+        .read_to_end(&mut restored)
+        .unwrap();
+    assert_eq!(restored, *bytes);
+    let mut backup = vec![];
+    f.app
+        .backup_library_local(
+            &f.account,
+            "owned-avatar-password",
+            "owned-avatar-backup",
+            &mut backup,
+        )
+        .unwrap();
+    let other = Fixture::new();
+    other
+        .app
+        .restore_library_local(
+            &other.account,
+            "owned-avatar-password",
+            "owned-avatar-restore",
+            &mut Cursor::new(backup),
+        )
+        .unwrap();
+    let parent = other.prepare().unwrap();
+    let output = other
+        .app
+        .export_live_directory_local(
+            &other.account,
+            &parent.view_id,
+            &selection,
+            DirectoryFormat::Zip,
+            "owned-avatar-restored-export",
+            Ok,
+        )
+        .unwrap();
+    assert_eq!(output.summary.avatars_written, 1);
+    assert!(
+        f.app
+            .contact_avatar_local(
+                &f.account,
+                &view.view_id,
+                "unknown-contact",
+                "owned-avatar-missing"
+            )
+            .is_err()
+    );
 }
 #[test]
 fn directory_export_reads_all_pages_preserves_unknown_members_and_filters_categories() {

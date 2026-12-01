@@ -238,7 +238,9 @@ impl Application {
         let _guard = self.history_guard.read(|| lease.check())?;
         lease.check()?;
         let row = self.favorite_exact(account, view, token, &lease.cancel)?;
-        let content = row.display_content().ok_or_else(||content_error("FAVORITE_CONTENT_INVALID"))?;
+        let content = row
+            .display_content()
+            .ok_or_else(|| content_error("FAVORITE_CONTENT_INVALID"))?;
         let title = if content.title.trim().is_empty() {
             format!("微信收藏 {}", row.anchor.local_id)
         } else {

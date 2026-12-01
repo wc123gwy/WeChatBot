@@ -20,32 +20,83 @@ fn spec() -> ArticlePlanSpec {
     }
 }
 #[test]
-fn article_offline_images_bundle_and_portable_backup(){
-    use std::io::{Cursor,Read};
-    let f=Fixture::new();
-    let p=f.app.fetch_article_local(&f.account,"https://mp.weixin.qq.com/s/owned",&key()).unwrap();
-    let a=f.app.confirm_article_local(&f.account,&p.id,p.revision,true).unwrap();
-    let before=f.app.export_articles_local(&f.account,&[a.id.clone()],ArticleExportFormat::Zip,&key()).unwrap();
-    assert_eq!(before.external_images,1);
-    let m=f.app.cache_article_image_local(&f.account,&a.id,0,&key()).unwrap();
-    assert_eq!(f.app.cache_article_image_local(&f.account,&a.id,0,&key()).unwrap().sha256,m.sha256);
-    let app=Application::new(f.repo.clone(),f.reader.clone());
-    let (_,bytes)=app.article_image_contents_local(&f.account,&m.id).unwrap();
+fn article_offline_images_bundle_and_portable_backup() {
+    use std::io::{Cursor, Read};
+    let f = Fixture::new();
+    let p = f
+        .app
+        .fetch_article_local(&f.account, "https://mp.weixin.qq.com/s/owned", &key())
+        .unwrap();
+    let a = f
+        .app
+        .confirm_article_local(&f.account, &p.id, p.revision, true)
+        .unwrap();
+    let before = f
+        .app
+        .export_articles_local(
+            &f.account,
+            &[a.id.clone()],
+            ArticleExportFormat::Zip,
+            &key(),
+        )
+        .unwrap();
+    assert_eq!(before.external_images, 1);
+    let m = f
+        .app
+        .cache_article_image_local(&f.account, &a.id, 0, &key())
+        .unwrap();
+    assert_eq!(
+        f.app
+            .cache_article_image_local(&f.account, &a.id, 0, &key())
+            .unwrap()
+            .sha256,
+        m.sha256
+    );
+    let app = Application::new(f.repo.clone(), f.reader.clone());
+    let (_, bytes) = app.article_image_contents_local(&f.account, &m.id).unwrap();
     werc_domain::image::canonical_png(&bytes).unwrap();
-    let bundle=app.export_articles_local(&f.account,&[a.id.clone()],ArticleExportFormat::Zip,&key()).unwrap();
-    assert_eq!(bundle.external_images,0);
-    let mut zip=zip::ZipArchive::new(Cursor::new(bundle.bytes)).unwrap();
-    let mut image=vec![];zip.by_name("article-0001/images/0001.png").unwrap().read_to_end(&mut image).unwrap();
-    assert_eq!(image,*bytes);
-    let mut html=String::new();zip.by_name("article-0001/article.html").unwrap().read_to_string(&mut html).unwrap();
+    let bundle = app
+        .export_articles_local(
+            &f.account,
+            &[a.id.clone()],
+            ArticleExportFormat::Zip,
+            &key(),
+        )
+        .unwrap();
+    assert_eq!(bundle.external_images, 0);
+    let mut zip = zip::ZipArchive::new(Cursor::new(bundle.bytes)).unwrap();
+    let mut image = vec![];
+    zip.by_name("article-0001/images/0001.png")
+        .unwrap()
+        .read_to_end(&mut image)
+        .unwrap();
+    assert_eq!(image, *bytes);
+    let mut html = String::new();
+    zip.by_name("article-0001/article.html")
+        .unwrap()
+        .read_to_string(&mut html)
+        .unwrap();
     assert!(html.contains("src=\"images/0001.png\""));
-    let mut backup=vec![];app.backup_library_local(&f.account,"owned-password",&key(),&mut backup).unwrap();
-    let imported_repo=Arc::new(SqliteRepository::in_memory().unwrap());
-    let other=imported_repo.register_account("article backup").unwrap().id;
-    let app=Application::new(imported_repo,f.reader.clone());
-    app.restore_library_local(&other,"owned-password",&key(),&mut Cursor::new(backup)).unwrap();
-    let restored=app.cached_article_image_local(&other,&m.url).unwrap().unwrap();
-    assert_ne!(restored.id,m.id);assert_eq!(app.article_image_contents_local(&other,&restored.id).unwrap().1.as_slice(),bytes.as_slice());
+    let mut backup = vec![];
+    app.backup_library_local(&f.account, "owned-password", &key(), &mut backup)
+        .unwrap();
+    let imported_repo = Arc::new(SqliteRepository::in_memory().unwrap());
+    let other = imported_repo.register_account("article backup").unwrap().id;
+    let app = Application::new(imported_repo, f.reader.clone());
+    app.restore_library_local(&other, "owned-password", &key(), &mut Cursor::new(backup))
+        .unwrap();
+    let restored = app
+        .cached_article_image_local(&other, &m.url)
+        .unwrap()
+        .unwrap();
+    assert_ne!(restored.id, m.id);
+    assert_eq!(
+        app.article_image_contents_local(&other, &restored.id)
+            .unwrap()
+            .1
+            .as_slice(),
+        bytes.as_slice()
+    );
 }
 #[test]
 fn article_preview_save_discard_formats_backup_and_reopen() {
@@ -326,21 +377,63 @@ async fn article_http_and_mcp_enforce_read_write_and_account_scopes() {
 }
 
 #[test]
-fn article_publisher_discovery_deduplicates_and_resume_checks_revisions(){
- let f=Fixture::new();let mut spec=spec();spec.publishers=vec!["gh_owned".into(),"gh_missing".into()];spec.formats.push("zip".into());
- let p=f.app.save_article_plan_local(&f.account,None,0,spec).unwrap();
- let run=f.app.begin_article_run_local(&f.account,&p.id,true).unwrap();
- let one=f.app.step_article_run_local(&f.account,&run.id).unwrap();assert_eq!(one.run.discovered_publishers,1);assert_eq!(one.run.spec.urls.len(),2);
- let two=f.app.step_article_run_local(&f.account,&run.id).unwrap();assert_eq!(two.run.discovery_errors.len(),1);
- let three=f.app.step_article_run_local(&f.account,&run.id).unwrap();let article=three.run.results[0].id.clone().unwrap();
- f.app.article_job_action_local(&f.account,JobAction::Cancel{id:run.id.clone()}).unwrap();
- f.app.confirm_article_local(&f.account,&article,1,true).unwrap();
- assert_eq!(f.app.article_job_action_local(&f.account,JobAction::Resume{id:run.id}).err().unwrap().code,"ARTICLE_RUN_CONTENT_CHANGED");
+fn article_publisher_discovery_deduplicates_and_resume_checks_revisions() {
+    let f = Fixture::new();
+    let mut spec = spec();
+    spec.publishers = vec!["gh_owned".into(), "gh_missing".into()];
+    spec.formats.push("zip".into());
+    let p = f
+        .app
+        .save_article_plan_local(&f.account, None, 0, spec)
+        .unwrap();
+    let run = f
+        .app
+        .begin_article_run_local(&f.account, &p.id, true)
+        .unwrap();
+    let one = f.app.step_article_run_local(&f.account, &run.id).unwrap();
+    assert_eq!(one.run.discovered_publishers, 1);
+    assert_eq!(one.run.spec.urls.len(), 2);
+    let two = f.app.step_article_run_local(&f.account, &run.id).unwrap();
+    assert_eq!(two.run.discovery_errors.len(), 1);
+    let three = f.app.step_article_run_local(&f.account, &run.id).unwrap();
+    let article = three.run.results[0].id.clone().unwrap();
+    f.app
+        .article_job_action_local(&f.account, JobAction::Cancel { id: run.id.clone() })
+        .unwrap();
+    f.app
+        .confirm_article_local(&f.account, &article, 1, true)
+        .unwrap();
+    assert_eq!(
+        f.app
+            .article_job_action_local(&f.account, JobAction::Resume { id: run.id })
+            .err()
+            .unwrap()
+            .code,
+        "ARTICLE_RUN_CONTENT_CHANGED"
+    );
 }
 #[test]
-fn article_empty_publisher_plan_reports_discovery_failure(){
- let f=Fixture::new();let mut spec=spec();spec.urls.clear();spec.publishers=vec!["gh_missing".into()];
- let p=f.app.save_article_plan_local(&f.account,None,0,spec).unwrap();let run=f.app.begin_article_run_local(&f.account,&p.id,true).unwrap();
- f.app.step_article_run_local(&f.account,&run.id).unwrap();
- let done=f.app.step_article_run_local(&f.account,&run.id).unwrap();assert_eq!(done.run.state,"failed");assert_eq!(done.run.discovery_errors.len(),1);assert!(f.app.article_plans_local(&f.account,None).unwrap().0[0].plan.active_run.is_none());
+fn article_empty_publisher_plan_reports_discovery_failure() {
+    let f = Fixture::new();
+    let mut spec = spec();
+    spec.urls.clear();
+    spec.publishers = vec!["gh_missing".into()];
+    let p = f
+        .app
+        .save_article_plan_local(&f.account, None, 0, spec)
+        .unwrap();
+    let run = f
+        .app
+        .begin_article_run_local(&f.account, &p.id, true)
+        .unwrap();
+    f.app.step_article_run_local(&f.account, &run.id).unwrap();
+    let done = f.app.step_article_run_local(&f.account, &run.id).unwrap();
+    assert_eq!(done.run.state, "failed");
+    assert_eq!(done.run.discovery_errors.len(), 1);
+    assert!(
+        f.app.article_plans_local(&f.account, None).unwrap().0[0]
+            .plan
+            .active_run
+            .is_none()
+    );
 }

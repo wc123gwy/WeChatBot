@@ -2,16 +2,46 @@ use super::*;
 use werc_application::capture_tools::*;
 use werc_application::{library::*, source_capture::*};
 #[tauri::command]
-pub(super) async fn capture_message_location(state:State<'_,DesktopState>,account_id:String,id:String,username:String,server_id:String,request_id:String)->Result<werc_application::source_capture::MessageLocation,AppError>{
-    let app=state.application.clone();tauri::async_runtime::spawn_blocking(move||app.capture_message_location_local(&account_id,&id,&username,&server_id,&request_id)).await.map_err(|_|AppError::internal())?
+pub(super) async fn capture_message_location(
+    state: State<'_, DesktopState>,
+    account_id: String,
+    id: String,
+    username: String,
+    server_id: String,
+    request_id: String,
+) -> Result<werc_application::source_capture::MessageLocation, AppError> {
+    let app = state.application.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        app.capture_message_location_local(&account_id, &id, &username, &server_id, &request_id)
+    })
+    .await
+    .map_err(|_| AppError::internal())?
 }
 #[tauri::command]
-pub(super) async fn capture_names_status(state:State<'_,DesktopState>,account_id:String,id:String)->Result<CaptureNamesSummary,AppError>{
-    let app=state.application.clone();tauri::async_runtime::spawn_blocking(move||app.capture_names_status_local(&account_id,&id)).await.map_err(|_|AppError::internal())?
+pub(super) async fn capture_names_status(
+    state: State<'_, DesktopState>,
+    account_id: String,
+    id: String,
+) -> Result<CaptureNamesSummary, AppError> {
+    let app = state.application.clone();
+    tauri::async_runtime::spawn_blocking(move || app.capture_names_status_local(&account_id, &id))
+        .await
+        .map_err(|_| AppError::internal())?
 }
 #[tauri::command]
-pub(super) async fn capture_names_refresh(state:State<'_,DesktopState>,account_id:String,id:String,view_id:String,request_id:String)->Result<CaptureNamesSummary,AppError>{
-    let app=state.application.clone();tauri::async_runtime::spawn_blocking(move||app.refresh_capture_names_local(&account_id,&id,&view_id,&request_id)).await.map_err(|_|AppError::internal())?
+pub(super) async fn capture_names_refresh(
+    state: State<'_, DesktopState>,
+    account_id: String,
+    id: String,
+    view_id: String,
+    request_id: String,
+) -> Result<CaptureNamesSummary, AppError> {
+    let app = state.application.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        app.refresh_capture_names_local(&account_id, &id, &view_id, &request_id)
+    })
+    .await
+    .map_err(|_| AppError::internal())?
 }
 
 #[tauri::command]
@@ -22,7 +52,10 @@ pub(super) async fn save_visual_png(
     path: String,
     bytes: Vec<u8>,
 ) -> Result<String, AppError> {
-    let downloads = handle.path().download_dir().map_err(|_| AppError::new("EXPORT_DIRECTORY_UNAVAILABLE", "无法定位系统下载目录"))?;
+    let downloads = handle
+        .path()
+        .download_dir()
+        .map_err(|_| AppError::new("EXPORT_DIRECTORY_UNAVAILABLE", "无法定位系统下载目录"))?;
     let app = state.application.clone();
     let bytes = zeroize::Zeroizing::new(bytes);
     tauri::async_runtime::spawn_blocking(move || {
@@ -35,11 +68,14 @@ pub(super) async fn save_visual_png(
             return Err(AppError::new("INVALID_ARGUMENT", "图片文件扩展名应为.png"));
         }
         export_file::stream_new(&destination, |out| {
-            std::io::Write::write_all(out, &png).map_err(|_| AppError::new("EXPORT_WRITE_FAILED", "图片保存失败"))?;
+            std::io::Write::write_all(out, &png)
+                .map_err(|_| AppError::new("EXPORT_WRITE_FAILED", "图片保存失败"))?;
             Ok(())
         })?;
         Ok(destination.to_string_lossy().into_owned())
-    }).await.map_err(|_| AppError::internal())?
+    })
+    .await
+    .map_err(|_| AppError::internal())?
 }
 
 #[tauri::command]
@@ -277,10 +313,16 @@ pub(super) async fn capture_export(
         if destination.extension().and_then(|s| s.to_str()) != capture_export_extension(&format) {
             return Err(AppError::new("INVALID_ARGUMENT", "文件扩展名与格式不符"));
         }
-        let (summary, saved, skipped_identical) = export_file::stream_with_policy(&destination, conflict_policy.unwrap_or_default(), |file| {
-            app.export_capture_local(&account_id, &id, &format, &options, &request_id, file)
-        })?;
-        Ok(SavedCaptureExport { summary, saved_path: saved.to_string_lossy().into_owned(), skipped_identical })
+        let (summary, saved, skipped_identical) = export_file::stream_with_policy(
+            &destination,
+            conflict_policy.unwrap_or_default(),
+            |file| app.export_capture_local(&account_id, &id, &format, &options, &request_id, file),
+        )?;
+        Ok(SavedCaptureExport {
+            summary,
+            saved_path: saved.to_string_lossy().into_owned(),
+            skipped_identical,
+        })
     })
     .await
     .map_err(|_| AppError::internal())?
@@ -344,11 +386,9 @@ pub(super) async fn capture_start(
         return Err(AppError::new("FORBIDDEN", "隔离测试不访问真实来源"));
     }
     let app = state.application.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        match view_id {
-            Some(view_id) => app.start_source_capture_local(&account_id, &view_id, from, until),
-            None => app.start_enrolled_capture_local(&account_id, from, until),
-        }
+    tauri::async_runtime::spawn_blocking(move || match view_id {
+        Some(view_id) => app.start_source_capture_local(&account_id, &view_id, from, until),
+        None => app.start_enrolled_capture_local(&account_id, from, until),
     })
     .await
     .map_err(|_| AppError::internal())?
@@ -730,20 +770,68 @@ pub(super) async fn capture_records_export(
 }
 
 #[tauri::command]
-pub(super) async fn capture_timeline(state:State<'_,DesktopState>,account_id:String,id:String,query:werc_application::capture_timeline::TimelineQuery,after:Option<werc_application::capture_timeline::TimelineCursor>,request_id:String)->Result<werc_application::capture_timeline::ContactTimeline,AppError>{
- let app=state.application.clone();tauri::async_runtime::spawn_blocking(move||app.capture_timeline_local(&account_id,&id,&query,after.as_ref(),&request_id)).await.map_err(|_|AppError::internal())?
+pub(super) async fn capture_timeline(
+    state: State<'_, DesktopState>,
+    account_id: String,
+    id: String,
+    query: werc_application::capture_timeline::TimelineQuery,
+    after: Option<werc_application::capture_timeline::TimelineCursor>,
+    request_id: String,
+) -> Result<werc_application::capture_timeline::ContactTimeline, AppError> {
+    let app = state.application.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        app.capture_timeline_local(&account_id, &id, &query, after.as_ref(), &request_id)
+    })
+    .await
+    .map_err(|_| AppError::internal())?
 }
 
 #[tauri::command]
-pub(super) async fn capture_social_report(state:State<'_,DesktopState>,account_id:String,id:String,filter:CaptureFilter,request_id:String)->Result<werc_application::capture_social::CaptureSocialReport,AppError>{
- let app=state.application.clone();tauri::async_runtime::spawn_blocking(move||app.capture_social_report_local(&account_id,&id,&filter,&request_id)).await.map_err(|_|AppError::internal())?
+pub(super) async fn capture_social_report(
+    state: State<'_, DesktopState>,
+    account_id: String,
+    id: String,
+    filter: CaptureFilter,
+    request_id: String,
+) -> Result<werc_application::capture_social::CaptureSocialReport, AppError> {
+    let app = state.application.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        app.capture_social_report_local(&account_id, &id, &filter, &request_id)
+    })
+    .await
+    .map_err(|_| AppError::internal())?
 }
 #[tauri::command]
-pub(super) async fn capture_social_report_export(handle:tauri::AppHandle,state:State<'_,DesktopState>,account_id:String,id:String,filter:CaptureFilter,request_id:String,format:String,path:String)->Result<(),AppError>{
- let downloads=handle.path().download_dir().map_err(|_|AppError::internal())?;
- let app=state.application.clone();tauri::async_runtime::spawn_blocking(move||{
-  let bytes=zeroize::Zeroizing::new(app.export_capture_social_local(&account_id,&id,&filter,&format,&request_id)?);
-  let destination=export_file::destination(&path,&downloads)?;
-  export_file::stream_new(&destination,|out|{use std::io::Write;out.write_all(&bytes).map_err(|_|AppError::new("EXPORT_WRITE_FAILED","关联报告保存失败"))})
- }).await.map_err(|_|AppError::internal())?
+pub(super) async fn capture_social_report_export(
+    handle: tauri::AppHandle,
+    state: State<'_, DesktopState>,
+    account_id: String,
+    id: String,
+    filter: CaptureFilter,
+    request_id: String,
+    format: String,
+    path: String,
+) -> Result<(), AppError> {
+    let downloads = handle
+        .path()
+        .download_dir()
+        .map_err(|_| AppError::internal())?;
+    let app = state.application.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = zeroize::Zeroizing::new(app.export_capture_social_local(
+            &account_id,
+            &id,
+            &filter,
+            &format,
+            &request_id,
+        )?);
+        let destination = export_file::destination(&path, &downloads)?;
+        export_file::stream_new(&destination, |out| {
+            use std::io::Write;
+            out.write_all(&bytes)
+                .map_err(|_| AppError::new("EXPORT_WRITE_FAILED", "关联报告保存失败"))
+        })
+    })
+    .await
+    .map_err(|_| AppError::internal())?
 }

@@ -13,8 +13,8 @@ pub(super) struct Preferences {
     close_behavior: String,
     launch_on_login: bool,
     model_directory: String,
-    asr_provider:String,
-    asr_threads:u32,
+    asr_provider: String,
+    asr_threads: u32,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -26,8 +26,8 @@ impl Default for Preferences {
             close_behavior: "tray".into(),
             launch_on_login: false,
             model_directory: "models".into(),
-            asr_provider:"cpu".into(),
-            asr_threads:2,
+            asr_provider: "cpu".into(),
+            asr_threads: 2,
         }
     }
 }
@@ -47,10 +47,12 @@ impl PreferencesStore {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Preferences::default(),
             Err(_) => return Err(AppError::new("SETTINGS_IO_FAILED", "无法读取本机设置")),
         };
-        werc_wechat_win::asr::configure_models_execution_with(resolve_models(
-            &directory,
-            &value.model_directory,
-        )?,&value.asr_provider,value.asr_threads,||Ok(()))?;
+        werc_wechat_win::asr::configure_models_execution_with(
+            resolve_models(&directory, &value.model_directory)?,
+            &value.asr_provider,
+            value.asr_threads,
+            || Ok(()),
+        )?;
         Ok(Self {
             directory,
             value: Mutex::new(value),
@@ -122,24 +124,31 @@ pub(super) fn save_desktop_preferences(
     }
     models.while_idle(|| {
         let directory = resolve_models(&state.directory, &value.model_directory)?;
-        if value.asr_provider=="cuda" { gpu::require_ready(&directory)?; }
+        if value.asr_provider == "cuda" {
+            gpu::require_ready(&directory)?;
+        }
         std::fs::create_dir_all(&directory)
             .map_err(|_| AppError::new("SETTINGS_IO_FAILED", "无法创建模型目录"))?;
-        werc_wechat_win::asr::configure_models_execution_with(directory, &value.asr_provider.clone(), value.asr_threads, || {
-            let mut guard = state.value.lock().map_err(|_| AppError::internal())?;
-            let previous = autostart_enabled()?;
-            if previous != value.launch_on_login {
-                set_autostart(value.launch_on_login)?;
-            }
-            if let Err(error) = save(&state.directory, &value) {
+        werc_wechat_win::asr::configure_models_execution_with(
+            directory,
+            &value.asr_provider.clone(),
+            value.asr_threads,
+            || {
+                let mut guard = state.value.lock().map_err(|_| AppError::internal())?;
+                let previous = autostart_enabled()?;
                 if previous != value.launch_on_login {
-                    let _ = set_autostart(previous);
+                    set_autostart(value.launch_on_login)?;
                 }
-                return Err(error);
-            }
-            *guard = value.clone();
-            Ok(value)
-        })
+                if let Err(error) = save(&state.directory, &value) {
+                    if previous != value.launch_on_login {
+                        let _ = set_autostart(previous);
+                    }
+                    return Err(error);
+                }
+                *guard = value.clone();
+                Ok(value)
+            },
+        )
     })
 }
 fn save(directory: &std::path::Path, value: &Preferences) -> AppResult<()> {

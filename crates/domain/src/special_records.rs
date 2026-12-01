@@ -139,40 +139,80 @@ pub fn text(value: &str, limit: usize) -> Option<String> {
     safe(value, limit).then(|| value.to_owned())
 }
 pub fn request_text(value: &str) -> Option<String> {
-    request_detail(value).map(|(body,_)| body)
+    request_detail(value).map(|(body, _)| body)
 }
 /// Shared by the standalone SQLCipher worker and message-card projection. Only
 /// direct root attributes are public; the complete bounded document must parse.
-pub fn request_detail(value: &str) -> Option<(String, std::collections::BTreeMap<String,String>)> {
+pub fn request_detail(value: &str) -> Option<(String, std::collections::BTreeMap<String, String>)> {
     use quick_xml::{Reader, events::Event};
-    if value.len()>65536 || value.contains('\0') {return None;}
-    if !value.trim_start().starts_with('<') {return Some((text(value,8192)?,Default::default()));}
-    let mut reader=Reader::from_str(value);reader.config_mut().expand_empty_elements=true;
-    let mut depth=0usize;let mut roots=0;let mut nodes=0;let mut declaration=false;
-    let mut body=String::new();let mut fields=std::collections::BTreeMap::new();
+    if value.len() > 65536 || value.contains('\0') {
+        return None;
+    }
+    if !value.trim_start().starts_with('<') {
+        return Some((text(value, 8192)?, Default::default()));
+    }
+    let mut reader = Reader::from_str(value);
+    reader.config_mut().expand_empty_elements = true;
+    let mut depth = 0usize;
+    let mut roots = 0;
+    let mut nodes = 0;
+    let mut declaration = false;
+    let mut body = String::new();
+    let mut fields = std::collections::BTreeMap::new();
     loop {
         match reader.read_event().ok()? {
-            Event::Start(e)=>{
-                nodes+=1;if nodes>4096 || depth>=32{return None;}
-                if depth==0 {
-                    roots+=1;if roots!=1 || e.name().as_ref()!="msg" {return None;}
-                    for (i,a) in e.attributes().enumerate() {
-                        if i>=64{return None;}let a=a.ok()?;
-                        let label=match a.key.as_ref(){"content"=>"","fromusername"=>"申请账号","fromnickname"=>"申请昵称","scene"=>"来源场景原码","opcode"=>"验证操作原码","status"=>"验证状态原码",_=>continue};
-                        let v=a.normalized_value(quick_xml::XmlVersion::Implicit1_0).ok()?;
-                        let v=text(&v,if label.is_empty(){8192}else{512})?;
-                        if label.is_empty(){body=v;}else if !v.is_empty(){fields.insert(label.into(),v);}
+            Event::Start(e) => {
+                nodes += 1;
+                if nodes > 4096 || depth >= 32 {
+                    return None;
+                }
+                if depth == 0 {
+                    roots += 1;
+                    if roots != 1 || e.name().as_ref() != "msg" {
+                        return None;
+                    }
+                    for (i, a) in e.attributes().enumerate() {
+                        if i >= 64 {
+                            return None;
+                        }
+                        let a = a.ok()?;
+                        let label = match a.key.as_ref() {
+                            "content" => "",
+                            "fromusername" => "申请账号",
+                            "fromnickname" => "申请昵称",
+                            "scene" => "来源场景原码",
+                            "opcode" => "验证操作原码",
+                            "status" => "验证状态原码",
+                            _ => continue,
+                        };
+                        let v = a
+                            .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                            .ok()?;
+                        let v = text(&v, if label.is_empty() { 8192 } else { 512 })?;
+                        if label.is_empty() {
+                            body = v;
+                        } else if !v.is_empty() {
+                            fields.insert(label.into(), v);
+                        }
                     }
                 }
-                depth+=1;
+                depth += 1;
             }
-            Event::End(_)=>{depth=depth.checked_sub(1)?;}
-            Event::Text(e)=>{if depth==0 && !e.xml10_content().trim().is_empty(){return None;}}
-            Event::CData(_) | Event::GeneralRef(_) if depth>0=>{}
-            Event::Comment(_)=>{}
-            Event::Decl(_) if roots==0 && depth==0 && !declaration=>{declaration=true;}
-            Event::Eof=>return (roots==1 && depth==0).then_some((body,fields)),
-            _=>return None,
+            Event::End(_) => {
+                depth = depth.checked_sub(1)?;
+            }
+            Event::Text(e) => {
+                if depth == 0 && !e.xml10_content().trim().is_empty() {
+                    return None;
+                }
+            }
+            Event::CData(_) | Event::GeneralRef(_) if depth > 0 => {}
+            Event::Comment(_) => {}
+            Event::Decl(_) if roots == 0 && depth == 0 && !declaration => {
+                declaration = true;
+            }
+            Event::Eof => return (roots == 1 && depth == 0).then_some((body, fields)),
+            _ => return None,
         }
     }
 }

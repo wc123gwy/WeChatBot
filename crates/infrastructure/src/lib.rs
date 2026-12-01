@@ -14,9 +14,9 @@ mod outbox_store;
 mod projection_store;
 mod receive_store;
 mod recovery_store;
+mod settings_store;
 pub mod storage_usage;
 mod task_store;
-mod settings_store;
 mod video_store;
 
 use chrono::Utc;
@@ -124,10 +124,35 @@ impl SqliteRepository {
 }
 
 impl Repository for SqliteRepository {
-    fn settings_change_by_key(&self,a:&str,c:&str,d:&str)->AppResult<Option<werc_domain::wechat_settings::SettingsChange>>{self.find_settings_key(a,c,d)}
-    fn settings_change_save(&self,v:&werc_domain::wechat_settings::SettingsChange)->AppResult<()>{self.save_settings_change(v)}
-    fn settings_changes(&self,a:&str,b:Option<i64>,l:u32)->AppResult<Vec<(i64,werc_domain::wechat_settings::SettingsChange)>>{self.page_settings_changes(a,b,l)}
-    fn settings_change(&self,a:&str,id:&str)->AppResult<Option<werc_domain::wechat_settings::SettingsChange>>{self.find_settings_change(a,id)}
+    fn settings_change_by_key(
+        &self,
+        a: &str,
+        c: &str,
+        d: &str,
+    ) -> AppResult<Option<werc_domain::wechat_settings::SettingsChange>> {
+        self.find_settings_key(a, c, d)
+    }
+    fn settings_change_save(
+        &self,
+        v: &werc_domain::wechat_settings::SettingsChange,
+    ) -> AppResult<()> {
+        self.save_settings_change(v)
+    }
+    fn settings_changes(
+        &self,
+        a: &str,
+        b: Option<i64>,
+        l: u32,
+    ) -> AppResult<Vec<(i64, werc_domain::wechat_settings::SettingsChange)>> {
+        self.page_settings_changes(a, b, l)
+    }
+    fn settings_change(
+        &self,
+        a: &str,
+        id: &str,
+    ) -> AppResult<Option<werc_domain::wechat_settings::SettingsChange>> {
+        self.find_settings_change(a, id)
+    }
     fn library_import(
         &self,
         account: &str,
@@ -142,18 +167,35 @@ impl Repository for SqliteRepository {
     ) -> AppResult<()> {
         self.library_save_store(documents, connection, &[])
     }
-    fn backfill_digests(&self, account: &str, ids: &[String]) -> AppResult<std::collections::HashMap<String, String>> {
+    fn backfill_digests(
+        &self,
+        account: &str,
+        ids: &[String],
+    ) -> AppResult<std::collections::HashMap<String, String>> {
         let c = self.connection()?;
-        let mut query = c.prepare_cached("SELECT content_digest FROM backfill_seen WHERE account_id=?1 AND row_id=?2").map_err(|_| AppError::internal())?;
+        let mut query = c
+            .prepare_cached(
+                "SELECT content_digest FROM backfill_seen WHERE account_id=?1 AND row_id=?2",
+            )
+            .map_err(|_| AppError::internal())?;
         let mut existing = std::collections::HashMap::new();
         for id in ids {
-            if let Some(digest) = query.query_row(params![account, id], |row| row.get(0)).optional().map_err(|_| AppError::internal())? {
+            if let Some(digest) = query
+                .query_row(params![account, id], |row| row.get(0))
+                .optional()
+                .map_err(|_| AppError::internal())?
+            {
                 existing.insert(id.clone(), digest);
             }
         }
         Ok(existing)
     }
-    fn save_backfill(&self, documents: &[werc_domain::library::ProtectedDocument], connection: &werc_domain::library::DocumentConnection, seen: &[(String, String)]) -> AppResult<()> {
+    fn save_backfill(
+        &self,
+        documents: &[werc_domain::library::ProtectedDocument],
+        connection: &werc_domain::library::DocumentConnection,
+        seen: &[(String, String)],
+    ) -> AppResult<()> {
         self.library_save_store(documents, Some(connection), seen)
     }
     fn library_get(
@@ -491,7 +533,12 @@ impl Repository for SqliteRepository {
     fn cancel_send(&self, account: &str, id: &str) -> AppResult<werc_domain::outbox::SendStatus> {
         self.cancel_send_store(account, id, None)
     }
-    fn fail_send(&self, account: &str, id: &str, code: &str) -> AppResult<werc_domain::outbox::SendStatus> {
+    fn fail_send(
+        &self,
+        account: &str,
+        id: &str,
+        code: &str,
+    ) -> AppResult<werc_domain::outbox::SendStatus> {
         self.cancel_send_store(account, id, Some(code))
     }
     fn mark_send_unknown(
@@ -706,7 +753,14 @@ impl Repository for SqliteRepository {
     fn save_binding(&self, binding: &werc_domain::connection::ClientBinding) -> AppResult<()> {
         self.save_binding_store(binding)
     }
-    fn refresh_binding_preserving_key(&self, old: &werc_domain::connection::ClientBinding, new: &werc_domain::connection::ClientBinding, old_key: Option<&[u8]>, new_key: Option<&[u8]>, revision: i64) -> AppResult<()> {
+    fn refresh_binding_preserving_key(
+        &self,
+        old: &werc_domain::connection::ClientBinding,
+        new: &werc_domain::connection::ClientBinding,
+        old_key: Option<&[u8]>,
+        new_key: Option<&[u8]>,
+        revision: i64,
+    ) -> AppResult<()> {
         self.refresh_binding_preserving_key_store(old, new, old_key, new_key, revision)
     }
     fn remove_binding(&self, account: &str) -> AppResult<()> {
@@ -782,7 +836,10 @@ impl Repository for SqliteRepository {
             [id], |row| row.get(0),
         ).map_err(|_| AppError::internal())?;
         if pending {
-            return Err(AppError::new("ACCOUNT_BUSY", "此配置仍有待处理任务，请先完成或取消后再移除"));
+            return Err(AppError::new(
+                "ACCOUNT_BUSY",
+                "此配置仍有待处理任务，请先完成或取消后再移除",
+            ));
         }
         tx.execute("UPDATE current_connection SET account_id=NULL,revision=revision+1,selection_required=EXISTS(SELECT 1 FROM accounts WHERE id<>?1) WHERE account_id=?1", [id]).map_err(|_| AppError::internal())?;
         tx.execute("UPDATE tokens SET revoked=1 WHERE id IN (SELECT token_id FROM token_accounts WHERE account_id=?1)", [id]).map_err(|_| AppError::internal())?;

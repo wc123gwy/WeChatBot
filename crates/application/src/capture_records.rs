@@ -53,37 +53,98 @@ pub struct MessageLocation {
     pub complete_selected_sources: bool,
 }
 fn server_key(value: &str) -> Option<u64> {
-    value.parse::<u64>().ok().filter(|v| *v > 0 && v.to_string() == value)
-        .or_else(|| value.parse::<i64>().ok().filter(|v| *v < 0 && v.to_string() == value).map(|v| v as u64))
+    value
+        .parse::<u64>()
+        .ok()
+        .filter(|v| *v > 0 && v.to_string() == value)
+        .or_else(|| {
+            value
+                .parse::<i64>()
+                .ok()
+                .filter(|v| *v < 0 && v.to_string() == value)
+                .map(|v| v as u64)
+        })
 }
 impl Application {
     /// Locate only by exact conversation and server identity. Multiple identical
     /// shard copies are harmless; conflicting bodies are not guessed by date/text.
-    pub fn capture_message_location_local(&self, account:&str, id:&str, username:&str, server:&str, request_id:&str) -> AppResult<MessageLocation> {
+    pub fn capture_message_location_local(
+        &self,
+        account: &str,
+        id: &str,
+        username: &str,
+        server: &str,
+        request_id: &str,
+    ) -> AppResult<MessageLocation> {
         use sha2::{Digest, Sha256};
         if !werc_domain::live::valid_live_username(username) || server_key(server).is_none() {
-            return Err(AppError::new("INVALID_ARGUMENT", "请提供精确会话账号和非零服务端消息编号"));
+            return Err(AppError::new(
+                "INVALID_ARGUMENT",
+                "请提供精确会话账号和非零服务端消息编号",
+            ));
         }
-        let header=self.repository.library_get(account,id)?.header;
-        let pages=self.source_capture_status_local(account,id)?.pages;
-        let mut found=None;
-        let mut digest=None;
-        let mut copies=0u64;
-        let filter=crate::capture_tools::CaptureFilter { conversations:vec![username.into()], ..Default::default() };
-        let (complete,_,_)=self.visit_capture_positions_local(account,id,&filter,request_id,|page,row,record| {
-            let m=&record.message;
-            if m.server_id.as_deref().and_then(server_key)!=server_key(server) {return Ok(());}
-            let signature=Sha256::digest(serde_json::to_vec(&(&m.message_type,m.timestamp,&m.sender_username,&m.text,&m.metadata,&m.content_status)).map_err(|_|AppError::internal())?);
-            if digest.as_ref().is_some_and(|d|d!=&signature) {return Err(AppError::new("MESSAGE_ID_AMBIGUOUS", "相同会话和消息编号的副本内容不一致，请检查来源"));}
-            digest=Some(signature);
-            copies+=1;
-            if found.is_none(){found=Some(MediaPosition{page,row});}
-            Ok(())
-        })?;
-        if self.repository.library_get(account,id)?.header.revision!=header.revision || self.source_capture_status_local(account,id)?.pages!=pages {
-            return Err(AppError::new("DOCUMENT_CONFLICT", "查找期间归档已变化，请重新定位"));
+        let header = self.repository.library_get(account, id)?.header;
+        let pages = self.source_capture_status_local(account, id)?.pages;
+        let mut found = None;
+        let mut digest = None;
+        let mut copies = 0u64;
+        let filter = crate::capture_tools::CaptureFilter {
+            conversations: vec![username.into()],
+            ..Default::default()
+        };
+        let (complete, _, _) = self.visit_capture_positions_local(
+            account,
+            id,
+            &filter,
+            request_id,
+            |page, row, record| {
+                let m = &record.message;
+                if m.server_id.as_deref().and_then(server_key) != server_key(server) {
+                    return Ok(());
+                }
+                let signature = Sha256::digest(
+                    serde_json::to_vec(&(
+                        &m.message_type,
+                        m.timestamp,
+                        &m.sender_username,
+                        &m.text,
+                        &m.metadata,
+                        &m.content_status,
+                    ))
+                    .map_err(|_| AppError::internal())?,
+                );
+                if digest.as_ref().is_some_and(|d| d != &signature) {
+                    return Err(AppError::new(
+                        "MESSAGE_ID_AMBIGUOUS",
+                        "相同会话和消息编号的副本内容不一致，请检查来源",
+                    ));
+                }
+                digest = Some(signature);
+                copies += 1;
+                if found.is_none() {
+                    found = Some(MediaPosition { page, row });
+                }
+                Ok(())
+            },
+        )?;
+        if self.repository.library_get(account, id)?.header.revision != header.revision
+            || self.source_capture_status_local(account, id)?.pages != pages
+        {
+            return Err(AppError::new(
+                "DOCUMENT_CONFLICT",
+                "查找期间归档已变化，请重新定位",
+            ));
         }
-        Ok(MessageLocation {position:found.ok_or_else(||AppError::new("MESSAGE_NOT_IN_CAPTURE", "所选归档未保存这条原消息；可补读对应来源后重试"))?, copies, complete_selected_sources:complete})
+        Ok(MessageLocation {
+            position: found.ok_or_else(|| {
+                AppError::new(
+                    "MESSAGE_NOT_IN_CAPTURE",
+                    "所选归档未保存这条原消息；可补读对应来源后重试",
+                )
+            })?,
+            copies,
+            complete_selected_sources: complete,
+        })
     }
     pub fn capture_records_local(
         &self,

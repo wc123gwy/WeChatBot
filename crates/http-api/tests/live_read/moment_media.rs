@@ -63,7 +63,12 @@ fn reading_source_repairs_old_manual_media_without_redownloading() {
     let view = f.prepare().unwrap();
     let saved = f
         .app
-        .fetch_moment_media_local(&f.account, &view.view_id, &selection(), "owned-old-media-001")
+        .fetch_moment_media_local(
+            &f.account,
+            &view.view_id,
+            &selection(),
+            "owned-old-media-001",
+        )
         .unwrap();
     let repo = Arc::new(SqliteRepository::open(&f.directory.join("state.sqlite3")).unwrap());
     let rows = repo

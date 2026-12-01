@@ -154,12 +154,14 @@ pub(super) fn output_path(
         }
         current = candidate;
     }
-    let extension=werc_application::capture_tools::capture_export_extension(format).ok_or_else(||AppError::new("INVALID_ARGUMENT","导出格式无效"))?;
-    let name=if format.contains('_'){format!("WeRC-{id}-{format}.{extension}")}else{format!("WeRC-{id}.{extension}")};
-    let relative = folder
-        .join(name)
-        .to_string_lossy()
-        .into_owned();
+    let extension = werc_application::capture_tools::capture_export_extension(format)
+        .ok_or_else(|| AppError::new("INVALID_ARGUMENT", "导出格式无效"))?;
+    let name = if format.contains('_') {
+        format!("WeRC-{id}-{format}.{extension}")
+    } else {
+        format!("WeRC-{id}.{extension}")
+    };
+    let relative = folder.join(name).to_string_lossy().into_owned();
     Ok((
         relative.clone(),
         export_file::destination(&relative, downloads)?,
@@ -341,10 +343,12 @@ pub(super) fn start(
             let worker = app.clone();
             let output = downloads.clone();
             match tauri::async_runtime::spawn_blocking(move || {
-                let Ok(_work) = worker.begin_background_work() else { return Ok(false); };
+                let Ok(_work) = worker.begin_background_work() else {
+                    return Ok(false);
+                };
                 tick(&worker, &output, allow_live)
             })
-                .await
+            .await
             {
                 Ok(Ok(true)) => notifications::task_finished_at(&handle, "library"),
                 Ok(Err(e)) => diagnostics::record(&handle, "task", &e),

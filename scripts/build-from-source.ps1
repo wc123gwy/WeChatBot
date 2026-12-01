@@ -6,7 +6,7 @@ $target = Join-Path $project 'target'
 $components = Join-Path $target 'components'
 $release = Join-Path $target 'release'
 $previous = @{}
-foreach ($name in @('CARGO_TARGET_DIR','OPENSSL_NO_ASM','LC_ALL','PATH')) {
+foreach ($name in @('CARGO_TARGET_DIR','OPENSSL_NO_ASM','OPENSSL_RUST_USE_NASM','LC_ALL','PATH')) {
     $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
 }
 function Sha([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
@@ -50,6 +50,7 @@ try {
     $sqlBuild = Join-Path $target 'build/sqlcipher'
     $env:CARGO_TARGET_DIR = $sqlBuild
     $env:OPENSSL_NO_ASM = '1'
+    $env:OPENSSL_RUST_USE_NASM = '0'
     $env:LC_ALL = 'C'
     $oldPath = $env:PATH
     $env:PATH = $perl + ';' + $env:PATH

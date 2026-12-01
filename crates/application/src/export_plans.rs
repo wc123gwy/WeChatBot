@@ -439,8 +439,10 @@ impl Application {
             if item.run.state == "succeeded" {
                 plan.success_count += 1;
                 if same_export_scope(&plan.spec, &item.run.spec) {
-                    plan.last_success_until = Some(plan.last_success_until
-                        .map_or(item.run.until, |until| until.max(item.run.until)));
+                    plan.last_success_until = Some(
+                        plan.last_success_until
+                            .map_or(item.run.until, |until| until.max(item.run.until)),
+                    );
                 }
             }
             let result = self.repository.library_save(

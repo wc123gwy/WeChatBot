@@ -266,37 +266,114 @@ fn exact_receipt_rejects_ambiguous_shards() {
 
 #[test]
 fn exact_local_record_is_separate_from_server_acceptance_and_survives_reopen() {
-    let (f,p,app,id)=start();
-    assert_eq!(app.send_preview_local(&f.account,&id).unwrap().local_record.unwrap().state,"unknown");
-    p.mode.store(2,Ordering::SeqCst); // Same text at a different local ID is no evidence.
-    app.reconcile_send_local(&f.account,&id).unwrap();
-    assert_eq!(app.send_preview_local(&f.account,&id).unwrap().local_record.unwrap().state,"unknown");
-    p.mode.store(3,Ordering::SeqCst); // Exact local row, server ID has not been assigned.
-    assert_eq!(app.reconcile_send_local(&f.account,&id).unwrap().state,SendState::Unknown);
-    let record=app.send_preview_local(&f.account,&id).unwrap().local_record.unwrap();
-    assert_eq!(record.state,"written");assert!(record.observed_at.is_some());
+    let (f, p, app, id) = start();
+    assert_eq!(
+        app.send_preview_local(&f.account, &id)
+            .unwrap()
+            .local_record
+            .unwrap()
+            .state,
+        "unknown"
+    );
+    p.mode.store(2, Ordering::SeqCst); // Same text at a different local ID is no evidence.
+    app.reconcile_send_local(&f.account, &id).unwrap();
+    assert_eq!(
+        app.send_preview_local(&f.account, &id)
+            .unwrap()
+            .local_record
+            .unwrap()
+            .state,
+        "unknown"
+    );
+    p.mode.store(3, Ordering::SeqCst); // Exact local row, server ID has not been assigned.
+    assert_eq!(
+        app.reconcile_send_local(&f.account, &id).unwrap().state,
+        SendState::Unknown
+    );
+    let record = app
+        .send_preview_local(&f.account, &id)
+        .unwrap()
+        .local_record
+        .unwrap();
+    assert_eq!(record.state, "written");
+    assert!(record.observed_at.is_some());
     drop(app);
-    let reopened=Application::new(Arc::new(SqliteRepository::open(&f.directory.join("state.sqlite3")).unwrap()),p.clone());
-    p.mode.store(6,Ordering::SeqCst); // Later absence does not erase the historical observation.
-    assert_eq!(reopened.reconcile_send_local(&f.account,&id).unwrap().state,SendState::Unknown);
-    let saved=reopened.send_preview_local(&f.account,&id).unwrap().local_record.unwrap();
-    assert_eq!(saved.state,"written");assert_eq!(saved.observed_at,record.observed_at);
-    assert_eq!(p.submissions.load(Ordering::SeqCst),1);
+    let reopened = Application::new(
+        Arc::new(SqliteRepository::open(&f.directory.join("state.sqlite3")).unwrap()),
+        p.clone(),
+    );
+    p.mode.store(6, Ordering::SeqCst); // Later absence does not erase the historical observation.
+    assert_eq!(
+        reopened
+            .reconcile_send_local(&f.account, &id)
+            .unwrap()
+            .state,
+        SendState::Unknown
+    );
+    let saved = reopened
+        .send_preview_local(&f.account, &id)
+        .unwrap()
+        .local_record
+        .unwrap();
+    assert_eq!(saved.state, "written");
+    assert_eq!(saved.observed_at, record.observed_at);
+    assert_eq!(p.submissions.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
 async fn exact_local_record_api_needs_scope_and_does_not_requery_or_expose_content() {
-    use axum::{body::{Body,to_bytes},http::Request};use tower::ServiceExt;
-    let (f,p,app,id)=start();p.mode.store(3,Ordering::SeqCst);app.reconcile_send_local(&f.account,&id).unwrap();
-    let allowed=app.issue_token_local("owned record reader",vec![f.account.clone()],vec!["operations:read".into()],1).unwrap();
-    let denied=app.issue_token_local("owned record denied",vec![f.account.clone()],vec!["accounts:read".into()],1).unwrap();
-    app.enable_api(true);let router=werc_http_api::router(Arc::new(app));let queries=p.queries.load(Ordering::SeqCst);
-    for (secret,expected) in [(&denied.secret,403),(&allowed.secret,200)] {
-        let response=router.clone().oneshot(Request::builder().uri(format!("/api/v1/outbox/{id}/local-record?account_id={}",f.account)).header("Authorization",format!("Bearer {secret}")).body(Body::empty()).unwrap()).await.unwrap();
-        assert_eq!(response.status(),expected);let bytes=to_bytes(response.into_body(),65536).await.unwrap();
-        if expected==200 {let value:serde_json::Value=serde_json::from_slice(&bytes).unwrap();assert_eq!(value["data"]["state"],"written");assert!(!String::from_utf8_lossy(&bytes).contains("精确回执"));}
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use tower::ServiceExt;
+    let (f, p, app, id) = start();
+    p.mode.store(3, Ordering::SeqCst);
+    app.reconcile_send_local(&f.account, &id).unwrap();
+    let allowed = app
+        .issue_token_local(
+            "owned record reader",
+            vec![f.account.clone()],
+            vec!["operations:read".into()],
+            1,
+        )
+        .unwrap();
+    let denied = app
+        .issue_token_local(
+            "owned record denied",
+            vec![f.account.clone()],
+            vec!["accounts:read".into()],
+            1,
+        )
+        .unwrap();
+    app.enable_api(true);
+    let router = werc_http_api::router(Arc::new(app));
+    let queries = p.queries.load(Ordering::SeqCst);
+    for (secret, expected) in [(&denied.secret, 403), (&allowed.secret, 200)] {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/api/v1/outbox/{id}/local-record?account_id={}",
+                        f.account
+                    ))
+                    .header("Authorization", format!("Bearer {secret}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected);
+        let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+        if expected == 200 {
+            let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(value["data"]["state"], "written");
+            assert!(!String::from_utf8_lossy(&bytes).contains("精确回执"));
+        }
     }
-    assert_eq!(p.queries.load(Ordering::SeqCst),queries);assert_eq!(p.submissions.load(Ordering::SeqCst),1);
+    assert_eq!(p.queries.load(Ordering::SeqCst), queries);
+    assert_eq!(p.submissions.load(Ordering::SeqCst), 1);
 }
 
 #[test]

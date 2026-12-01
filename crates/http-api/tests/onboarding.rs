@@ -28,7 +28,12 @@ impl CapabilityProvider for Provider {
         Ok(ClientInstallation {
             id: path.into(),
             executable_path: path.into(),
-            version: if path == "synthetic-4.2.exe" { "4.2.0.52" } else { "4.1.11.65535" }.into(),
+            version: if path == "synthetic-4.2.exe" {
+                "4.2.0.52"
+            } else {
+                "4.1.11.65535"
+            }
+            .into(),
             architecture: "x86_64".into(),
             product_name: "synthetic".into(),
             sha256: "1".repeat(64),
@@ -109,11 +114,14 @@ fn setup_accepts_4_2_read_only_keys_without_claiming_native_readiness() {
     let (root, mut request) = fixture();
     request.executable = "synthetic-4.2.exe".into();
     let store = Arc::new(SqliteRepository::open(&root.join("state.db")).unwrap());
-    let app = Application::new(store.clone(), Arc::new(Provider {
-        gate: None,
-        ready: AtomicBool::new(false),
-        fail: AtomicBool::new(false),
-    }));
+    let app = Application::new(
+        store.clone(),
+        Arc::new(Provider {
+            gate: None,
+            ready: AtomicBool::new(false),
+            fail: AtomicBool::new(false),
+        }),
+    );
     let run = app.setup_start_local(request, true).unwrap().run.unwrap();
     assert_eq!(run.binding.installation.version, "4.2.0.52");
     assert_eq!(run.binding.validation, "metadata_only");

@@ -52,9 +52,13 @@ impl NativeProfile {
                 11 => true,
                 15 => matches!(
                     feature,
-                    NativeFeature::Messaging | NativeFeature::Quotes | NativeFeature::Mentions
-                        | NativeFeature::MomentsPublish | NativeFeature::FavoriteDownload
-                        | NativeFeature::MomentsActions | NativeFeature::MomentsReply
+                    NativeFeature::Messaging
+                        | NativeFeature::Quotes
+                        | NativeFeature::Mentions
+                        | NativeFeature::MomentsPublish
+                        | NativeFeature::FavoriteDownload
+                        | NativeFeature::MomentsActions
+                        | NativeFeature::MomentsReply
                 ),
                 _ => false,
             }
@@ -343,7 +347,14 @@ mod tests {
             NativeFeature::FavoriteDownload,
         ] {
             assert!(current.require(feature).is_ok());
-            assert!(PROFILES.iter().find(|profile| profile.layout == 14).unwrap().require(feature).is_ok());
+            assert!(
+                PROFILES
+                    .iter()
+                    .find(|profile| profile.layout == 14)
+                    .unwrap()
+                    .require(feature)
+                    .is_ok()
+            );
             assert!(PROFILES[0].require(feature).is_ok());
             assert!(PROFILES[1].require(feature).is_ok());
         }
@@ -356,18 +367,22 @@ mod tests {
         let caps = current.capabilities();
         assert!(caps.iter().all(|c| !c.requires_foreground));
         assert_eq!(caps.len(), 8);
-        assert!(caps.iter().all(|c| matches!(
-            c.availability,
-            werc_domain::capability::Availability::Ready
-        )));
+        assert!(
+            caps.iter()
+                .all(|c| matches!(c.availability, werc_domain::capability::Availability::Ready))
+        );
     }
     #[test]
     fn profile_42111_only_exposes_mapped_features() {
         let profile = PROFILES.iter().find(|p| p.layout == 15).unwrap();
         for feature in [
-            NativeFeature::Messaging, NativeFeature::Quotes, NativeFeature::Mentions,
-            NativeFeature::MomentsPublish, NativeFeature::FavoriteDownload,
-            NativeFeature::MomentsActions, NativeFeature::MomentsReply,
+            NativeFeature::Messaging,
+            NativeFeature::Quotes,
+            NativeFeature::Mentions,
+            NativeFeature::MomentsPublish,
+            NativeFeature::FavoriteDownload,
+            NativeFeature::MomentsActions,
+            NativeFeature::MomentsReply,
         ] {
             assert!(profile.supports(feature));
         }
@@ -444,6 +459,3 @@ mod tests {
         assert_eq!(version_status("0.0.0.1", "x86_64").0, "unsupported");
     }
 }
-
-
-

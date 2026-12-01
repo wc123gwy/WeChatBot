@@ -16,25 +16,44 @@ pub(super) async fn capture_export(
     Json(input): Json<CaptureExportInput>,
 ) -> Result<Response, ApiError> {
     use werc_application::capture_tools::capture_export_extension;
-    fn access(p: &Principal, a: &str, media: bool, names: bool, transcripts: bool) -> Result<(), AppError> {
+    fn access(
+        p: &Principal,
+        a: &str,
+        media: bool,
+        names: bool,
+        transcripts: bool,
+    ) -> Result<(), AppError> {
         p.require("messages:read")?;
         p.require("exports:create")?;
         if media {
             p.require("media:read")?;
         }
-        if names { p.require("contacts:read")?; }
-        if transcripts { p.require("sources:read")?; }
+        if names {
+            p.require("contacts:read")?;
+        }
+        if transcripts {
+            p.require("sources:read")?;
+        }
         p.require_account(a)
     }
     let media = input.format == "chatlab_zip";
-    let names = !input.options.redact_identifiers && (
-        (matches!(input.format.as_str(), "txt"|"md"|"html"|"xlsx"|"chatlab_json"|"chatlab_jsonl"|"chatlab_zip")
-            && !matches!(input.options.display_name.as_str(), ""|"username"))
-        || (input.format == "xlsx" && (input.options.xlsx_columns.is_empty()
-            || input.options.xlsx_columns.iter().any(|c| matches!(c.as_str(), "nickname"|"remark"|"group_nickname"))))
-        || (media && input.options.include_avatars));
-    let transcripts = input.options.include_transcripts && matches!(input.format.as_str(), "xlsx"|"chatlab_zip")
-        && !input.options.redact_identifiers && !input.options.omit_text && input.options.replacements.is_empty();
+    let names =
+        !input.options.redact_identifiers
+            && ((matches!(
+                input.format.as_str(),
+                "txt" | "md" | "html" | "xlsx" | "chatlab_json" | "chatlab_jsonl" | "chatlab_zip"
+            ) && !matches!(input.options.display_name.as_str(), "" | "username"))
+                || (input.format == "xlsx"
+                    && (input.options.xlsx_columns.is_empty()
+                        || input.options.xlsx_columns.iter().any(|c| {
+                            matches!(c.as_str(), "nickname" | "remark" | "group_nickname")
+                        })))
+                || (media && input.options.include_avatars));
+    let transcripts = input.options.include_transcripts
+        && matches!(input.format.as_str(), "xlsx" | "chatlab_zip")
+        && !input.options.redact_identifiers
+        && !input.options.omit_text
+        && input.options.replacements.is_empty();
     let secret = bearer(&headers)?.to_owned();
     let p = state.application.authenticate(&secret)?;
     access(&p, &input.account_id, media, names, transcripts)?;
@@ -54,7 +73,13 @@ pub(super) async fn capture_export(
     let account = input.account_id.clone();
     let auth = secret.clone();
     let bytes = local_work(state.application, move |app| {
-        access(&app.authenticate(&auth)?, &input.account_id, media, names, transcripts)?;
+        access(
+            &app.authenticate(&auth)?,
+            &input.account_id,
+            media,
+            names,
+            transcripts,
+        )?;
         struct Bounded(zeroize::Zeroizing<Vec<u8>>);
         impl std::io::Write for Bounded {
             fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
@@ -80,7 +105,13 @@ pub(super) async fn capture_export(
         Ok(out.0)
     })
     .await?;
-    access(&app.authenticate(&secret)?, &account, media, names, transcripts)?;
+    access(
+        &app.authenticate(&secret)?,
+        &account,
+        media,
+        names,
+        transcripts,
+    )?;
     Ok((
         [
             ("content-type", mime),
@@ -222,9 +253,28 @@ pub(super) async fn records(
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum CaptureAction {
-    LocateMessage { account_id:String,id:String,username:String,server_id:String,request_id:String },
-    SocialReport { account_id:String,id:String,#[serde(default)] filter:werc_application::capture_tools::CaptureFilter,request_id:String },
-    Timeline { account_id:String, id:String, #[serde(default)] query:werc_application::capture_timeline::TimelineQuery, after:Option<werc_application::capture_timeline::TimelineCursor>, request_id:String },
+    LocateMessage {
+        account_id: String,
+        id: String,
+        username: String,
+        server_id: String,
+        request_id: String,
+    },
+    SocialReport {
+        account_id: String,
+        id: String,
+        #[serde(default)]
+        filter: werc_application::capture_tools::CaptureFilter,
+        request_id: String,
+    },
+    Timeline {
+        account_id: String,
+        id: String,
+        #[serde(default)]
+        query: werc_application::capture_timeline::TimelineQuery,
+        after: Option<werc_application::capture_timeline::TimelineCursor>,
+        request_id: String,
+    },
     Records {
         account_id: String,
         id: String,
@@ -307,7 +357,7 @@ pub(crate) enum CaptureAction {
 impl CaptureAction {
     fn scopes(&self) -> &'static [&'static str] {
         match self {
-            Self::SocialReport {..} => &["messages:read","moments:read"],
+            Self::SocialReport { .. } => &["messages:read", "moments:read"],
             Self::MediaCatalog { .. }
             | Self::MediaPage { .. }
             | Self::MediaProgress { .. }
@@ -322,8 +372,8 @@ impl CaptureAction {
     }
     fn account(&self) -> &str {
         match self {
-            Self::LocateMessage {account_id,..}
-            | Self::SocialReport {account_id,..}
+            Self::LocateMessage { account_id, .. }
+            | Self::SocialReport { account_id, .. }
             | Self::Timeline { account_id, .. }
             | Self::Records { account_id, .. }
             | Self::MediaCatalog { account_id, .. }
@@ -349,18 +399,55 @@ pub(crate) fn capture_call(
     p.require("messages:read")?;
     p.require_account(input.account())?;
     let result = match input {
-        CaptureAction::LocateMessage {account_id,id,username,server_id,request_id}=>{
-            let request=conversation::request_key(p,&account_id,&request_id).map_err(|e|e.0)?;
-            serde_json::to_value(app.capture_message_location_local(&account_id,&id,&username,&server_id,&request)?)
+        CaptureAction::LocateMessage {
+            account_id,
+            id,
+            username,
+            server_id,
+            request_id,
+        } => {
+            let request =
+                conversation::request_key(p, &account_id, &request_id).map_err(|e| e.0)?;
+            serde_json::to_value(app.capture_message_location_local(
+                &account_id,
+                &id,
+                &username,
+                &server_id,
+                &request,
+            )?)
         }
-        CaptureAction::SocialReport {account_id,id,filter,request_id}=>{
+        CaptureAction::SocialReport {
+            account_id,
+            id,
+            filter,
+            request_id,
+        } => {
             p.require("moments:read")?;
-            let request=conversation::request_key(p,&account_id,&request_id).map_err(|e|e.0)?;
-            serde_json::to_value(app.capture_social_report_local(&account_id,&id,&filter,&request)?)
+            let request =
+                conversation::request_key(p, &account_id, &request_id).map_err(|e| e.0)?;
+            serde_json::to_value(app.capture_social_report_local(
+                &account_id,
+                &id,
+                &filter,
+                &request,
+            )?)
         }
-        CaptureAction::Timeline {account_id,id,query,after,request_id} => {
-            let request=conversation::request_key(p,&account_id,&request_id).map_err(|e|e.0)?;
-            serde_json::to_value(app.capture_timeline_local(&account_id,&id,&query,after.as_ref(),&request)?)
+        CaptureAction::Timeline {
+            account_id,
+            id,
+            query,
+            after,
+            request_id,
+        } => {
+            let request =
+                conversation::request_key(p, &account_id, &request_id).map_err(|e| e.0)?;
+            serde_json::to_value(app.capture_timeline_local(
+                &account_id,
+                &id,
+                &query,
+                after.as_ref(),
+                &request,
+            )?)
         }
         CaptureAction::Records {
             account_id,

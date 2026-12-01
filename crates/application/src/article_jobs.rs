@@ -61,8 +61,12 @@ pub struct ArticleRun {
     pub artifacts: Vec<ExportArtifact>,
     pub error: Option<AppError>,
 }
-#[derive(Clone,Serialize,Deserialize)]
-pub struct ArticleImageFailure {pub article_id:String,pub index:usize,pub error:AppError}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ArticleImageFailure {
+    pub article_id: String,
+    pub index: usize,
+    pub error: AppError,
+}
 #[derive(Serialize)]
 pub struct RunItem {
     pub id: String,
@@ -130,9 +134,17 @@ fn validate(spec: &mut ArticlePlanSpec) -> AppResult<()> {
     if spec.title.trim().is_empty()
         || spec.title.len() > 256
         || (spec.urls.is_empty() && spec.publishers.is_empty())
-        || spec.publishers.len()>10
-        || spec.publishers.iter().any(|s| !werc_domain::article_history::publisher_valid(s))
-        || spec.publishers.iter().collect::<std::collections::HashSet<_>>().len()!=spec.publishers.len()
+        || spec.publishers.len() > 10
+        || spec
+            .publishers
+            .iter()
+            .any(|s| !werc_domain::article_history::publisher_valid(s))
+        || spec
+            .publishers
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            != spec.publishers.len()
         || spec.urls.len() > 100
         || !(3600..=31536000).contains(&spec.interval_seconds)
         || spec.next_run < 0
@@ -327,19 +339,42 @@ impl Application {
         if !matches!(item.run.state.as_str(), "queued" | "reading") {
             return Ok(item);
         }
-        if let Some(publisher)=item.run.spec.publishers.get(item.run.discovered_publishers) {
-            let lease=self.browse_lease(id)?;
-            let result=self.provider.article_history(account,publisher,None,&lease.cancel);
+        if let Some(publisher) = item.run.spec.publishers.get(item.run.discovered_publishers) {
+            let lease = self.browse_lease(id)?;
+            let result = self
+                .provider
+                .article_history(account, publisher, None, &lease.cancel);
             lease.check()?;
             match result {
-                Ok(page)=>{for row in page.data {if item.run.spec.urls.len()<100 && !item.run.spec.urls.contains(&row.url){item.run.spec.urls.push(row.url);}}},
-                Err(e)=>item.run.discovery_errors.push(e),
+                Ok(page) => {
+                    for row in page.data {
+                        if item.run.spec.urls.len() < 100 && !item.run.spec.urls.contains(&row.url)
+                        {
+                            item.run.spec.urls.push(row.url);
+                        }
+                    }
+                }
+                Err(e) => item.run.discovery_errors.push(e),
             }
-            item.run.discovered_publishers+=1;
-            self.repository.library_save(&[self.seal_document(account,id,"article_run",item.revision+1,&item.run)?],None)?;
-            item.revision+=1;return Ok(item);
+            item.run.discovered_publishers += 1;
+            self.repository.library_save(
+                &[self.seal_document(account, id, "article_run", item.revision + 1, &item.run)?],
+                None,
+            )?;
+            item.revision += 1;
+            return Ok(item);
         }
-        if item.run.spec.urls.is_empty(){return self.finish_article_run_local(account,id,"failed",Some(AppError::new("ARTICLE_DISCOVERY_EMPTY","公众号未返回可读取文章，请查看采集详情")));}
+        if item.run.spec.urls.is_empty() {
+            return self.finish_article_run_local(
+                account,
+                id,
+                "failed",
+                Some(AppError::new(
+                    "ARTICLE_DISCOVERY_EMPTY",
+                    "公众号未返回可读取文章，请查看采集详情",
+                )),
+            );
+        }
         let index = item.run.results.len();
         let url = item.run.spec.urls.get(index).ok_or_else(conflict)?.clone();
         let lease = self.browse_lease(id)?;
@@ -512,13 +547,40 @@ impl Application {
         item.revision += 1;
         Ok(item)
     }
-    pub fn article_image_result_local(&self,account:&str,id:&str,article_id:&str,index:usize,error:Option<AppError>)->AppResult<()> {
-        let mut item=self.article_run_local(account,id)?;
-        if item.run.state!="exporting"{return Err(AppError::new("QUERY_CANCELED","文章任务已停止"));}
-        if !item.run.results.iter().any(|r|r.id.as_deref()==Some(article_id)){return Err(AppError::new("INVALID_ARGUMENT","图片不属于本次采集"));}
-        item.run.image_errors.retain(|e|e.article_id!=article_id||e.index!=index);
-        if let Some(error)=error{item.run.image_errors.push(ArticleImageFailure{article_id:article_id.into(),index,error});}
-        self.repository.library_save(&[self.seal_document(account,id,"article_run",item.revision+1,&item.run)?],None)
+    pub fn article_image_result_local(
+        &self,
+        account: &str,
+        id: &str,
+        article_id: &str,
+        index: usize,
+        error: Option<AppError>,
+    ) -> AppResult<()> {
+        let mut item = self.article_run_local(account, id)?;
+        if item.run.state != "exporting" {
+            return Err(AppError::new("QUERY_CANCELED", "文章任务已停止"));
+        }
+        if !item
+            .run
+            .results
+            .iter()
+            .any(|r| r.id.as_deref() == Some(article_id))
+        {
+            return Err(AppError::new("INVALID_ARGUMENT", "图片不属于本次采集"));
+        }
+        item.run
+            .image_errors
+            .retain(|e| e.article_id != article_id || e.index != index);
+        if let Some(error) = error {
+            item.run.image_errors.push(ArticleImageFailure {
+                article_id: article_id.into(),
+                index,
+                error,
+            });
+        }
+        self.repository.library_save(
+            &[self.seal_document(account, id, "article_run", item.revision + 1, &item.run)?],
+            None,
+        )
     }
     pub fn article_artifact_local(
         &self,
@@ -597,8 +659,15 @@ impl Application {
                     .iter()
                     .filter(|r| r.id.is_some())
                     .map(|r| {
-                        let article=self.article_local(account,r.id.as_deref().unwrap())?;
-                        if Some(article.revision)!=r.revision || article.record.owner_run.as_deref()!=Some(id.as_str()) { return Err(AppError::new("ARTICLE_RUN_CONTENT_CHANGED","这次采集的文章已被修改，请创建新采集任务")); }
+                        let article = self.article_local(account, r.id.as_deref().unwrap())?;
+                        if Some(article.revision) != r.revision
+                            || article.record.owner_run.as_deref() != Some(id.as_str())
+                        {
+                            return Err(AppError::new(
+                                "ARTICLE_RUN_CONTENT_CHANGED",
+                                "这次采集的文章已被修改，请创建新采集任务",
+                            ));
+                        }
                         Ok(article)
                     })
                     .collect::<AppResult<Vec<ArticleItem>>>()?;
@@ -608,7 +677,9 @@ impl Application {
                         .all(|a| a.record.saved.is_some() && a.record.pending.is_none())
                 {
                     "exporting"
-                } else if item.run.discovered_publishers==item.run.spec.publishers.len() && item.run.results.len() == item.run.spec.urls.len() {
+                } else if item.run.discovered_publishers == item.run.spec.publishers.len()
+                    && item.run.results.len() == item.run.spec.urls.len()
+                {
                     "pending"
                 } else {
                     "reading"

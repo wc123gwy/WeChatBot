@@ -1,5 +1,5 @@
 #![cfg(windows)]
-#[path="support/owned_directory.rs"]
+#[path = "support/owned_directory.rs"]
 mod owned_directory;
 use chrono::Utc;
 use std::sync::{
@@ -263,10 +263,11 @@ impl CapabilityProvider for SyntheticSender {
         video.id = "messages.send_video".into();
         let mut emoticon = c.clone();
         emoticon.id = "messages.send_emoticon".into();
-        let mut capabilities=vec![c, image, file, video, emoticon];
-        if self.mode.load(Ordering::SeqCst)==6 {
-            let mut blocked=Capability::pending("messages.send_mentions","当前精确构建尚未开放群提及");
-            blocked.availability=werc_domain::capability::Availability::Blocked;
+        let mut capabilities = vec![c, image, file, video, emoticon];
+        if self.mode.load(Ordering::SeqCst) == 6 {
+            let mut blocked =
+                Capability::pending("messages.send_mentions", "当前精确构建尚未开放群提及");
+            blocked.availability = werc_domain::capability::Availability::Blocked;
             capabilities.push(blocked);
         }
         capabilities
@@ -1128,9 +1129,8 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
-        let cleanup =
-            owned_directory::OwnedDirectory::new("werc-send-fixture");
-        let directory=cleanup.0.clone();
+        let cleanup = owned_directory::OwnedDirectory::new("werc-send-fixture");
+        let directory = cleanup.0.clone();
 
         let repository =
             Arc::new(SqliteRepository::open(&directory.join("state.sqlite3")).unwrap());
@@ -1182,7 +1182,7 @@ impl Fixture {
             repository,
             provider,
             application,
-            _cleanup:cleanup,
+            _cleanup: cleanup,
         }
     }
     fn draft(&self, key: &str) -> SendStatus {

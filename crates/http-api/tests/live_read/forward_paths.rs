@@ -54,7 +54,7 @@ fn nested_images_reopen_and_delete_for_single_and_multi_source_views() {
             let db = f.directory.join("state.sqlite3");
             let account = f.account.clone();
             let reader = f.reader.clone();
-            let _reopen_directory=f._cleanup.clone();
+            let _reopen_directory = f._cleanup.clone();
             drop(f);
             let repo = Arc::new(SqliteRepository::open(&db).unwrap());
             let app = Application::new(repo.clone(), reader);

@@ -85,4 +85,7 @@ pub struct AcquiredDatabaseKey {
     pub first_page_sha256: [u8; 32],
 }
 /// Secret material stays off serializable provider/status types.
-pub struct ImageCacheKey {pub aes:Option<zeroize::Zeroizing<[u8;16]>>,pub xor:Option<u8>}
+pub struct ImageCacheKey {
+    pub aes: Option<zeroize::Zeroizing<[u8; 16]>>,
+    pub xor: Option<u8>,
+}

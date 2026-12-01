@@ -16,26 +16,63 @@ fn name<T: Serialize>(value: T) -> AppResult<String> {
         .map(str::to_owned)
         .ok_or_else(AppError::internal)
 }
-fn load_row(c: &Connection, account: &str, id: &str, with_payload: bool) -> AppResult<(SendStatus, Option<ProtectedSend>)> {
+fn load_row(
+    c: &Connection,
+    account: &str,
+    id: &str,
+    with_payload: bool,
+) -> AppResult<(SendStatus, Option<ProtectedSend>)> {
     let mut query = c.prepare_cached("SELECT o.metadata,o.state,o.approval_expires_at,o.attempt_id,o.evidence,o.updated_at,o.creator_id,o.idempotency_digest,s.scheduled_at,f.error_code,CASE WHEN ?3 THEN o.wrapped_key END,CASE WHEN ?3 THEN o.nonce END,CASE WHEN ?3 THEN o.ciphertext END FROM send_outbox o LEFT JOIN send_schedules s ON s.outbox_id=o.id LEFT JOIN send_failures f ON f.outbox_id=o.id WHERE o.account_id=?1 AND o.id=?2").map_err(|_| AppError::internal())?;
-    let row = query.query_row(params![account,id,with_payload], |r| {
-        Ok((r.get::<_,String>(0)?, r.get::<_,String>(1)?, r.get(2)?, r.get(3)?, r.get::<_,Option<String>>(4)?, r.get(5)?,
-            r.get::<_,String>(6)?, r.get::<_,String>(7)?, r.get(8)?, r.get(9)?,
-            if with_payload { Some((r.get(10)?, r.get(11)?, r.get(12)?)) } else { None }))
-    }).optional().map_err(|_| AppError::internal())?
+    let row = query
+        .query_row(params![account, id, with_payload], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, String>(7)?,
+                r.get(8)?,
+                r.get(9)?,
+                if with_payload {
+                    Some((r.get(10)?, r.get(11)?, r.get(12)?))
+                } else {
+                    None
+                },
+            ))
+        })
+        .optional()
+        .map_err(|_| AppError::internal())?
         .ok_or_else(|| AppError::new("OUTBOX_NOT_FOUND", "发送任务不存在"))?;
     let metadata: SendMetadata = decode(&row.0)?;
-    if metadata.id != id || metadata.account_id != account || metadata.creator_id != row.6 || metadata.idempotency_digest != row.7 {
+    if metadata.id != id
+        || metadata.account_id != account
+        || metadata.creator_id != row.6
+        || metadata.idempotency_digest != row.7
+    {
         return Err(AppError::new("OUTBOX_CORRUPTED", "发送任务隔离信息不一致"));
     }
     let status = SendStatus {
-        metadata: metadata.clone(), state: decode(&format!("\"{}\"", row.1))?,
-        approval_expires_at: row.2, attempt_id: row.3,
+        metadata: metadata.clone(),
+        state: decode(&format!("\"{}\"", row.1))?,
+        approval_expires_at: row.2,
+        attempt_id: row.3,
         evidence: row.4.map(|v| decode(&format!("\"{v}\""))).transpose()?,
-        updated_at: row.5, scheduled_at: row.8, error_code: row.9,
+        updated_at: row.5,
+        scheduled_at: row.8,
+        error_code: row.9,
     };
-    let payload = row.10.map(|(wrapped_key, nonce, ciphertext)| ProtectedSend { metadata, wrapped_key, nonce, ciphertext });
-    Ok((status,payload))
+    let payload = row
+        .10
+        .map(|(wrapped_key, nonce, ciphertext)| ProtectedSend {
+            metadata,
+            wrapped_key,
+            nonce,
+            ciphertext,
+        });
+    Ok((status, payload))
 }
 fn load_status(c: &Connection, account: &str, id: &str) -> AppResult<SendStatus> {
     Ok(load_row(c, account, id, false)?.0)
@@ -103,7 +140,9 @@ fn save(c: &Connection, status: &SendStatus) -> AppResult<()> {
 }
 const EXPIRED_ROWS: &str = "SELECT account_id,id FROM send_outbox WHERE (?1 IS NULL OR account_id=?1) AND attempt_id IS NULL AND state IN ('awaiting_approval','queued') AND (json_extract(metadata,'$.expires_at')<=?2 OR (state='queued' AND approval_expires_at<=?2)) LIMIT 512";
 fn expire_pending(c: &Connection, account: Option<&str>, now: i64) -> AppResult<()> {
-    let mut statement=c.prepare_cached(EXPIRED_ROWS).map_err(|_|AppError::internal())?;
+    let mut statement = c
+        .prepare_cached(EXPIRED_ROWS)
+        .map_err(|_| AppError::internal())?;
     let ids = statement
         .query_map(params![account, now], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
@@ -128,7 +167,14 @@ impl SqliteRepository {
     ) -> AppResult<Option<Vec<u8>>> {
         let mut c = self.connection()?;
         if candidate.is_none() {
-            return c.query_row("SELECT wrapped_key FROM send_secrets WHERE account_id=?1", [account], |r| r.get(0)).optional().map_err(|_| AppError::internal());
+            return c
+                .query_row(
+                    "SELECT wrapped_key FROM send_secrets WHERE account_id=?1",
+                    [account],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|_| AppError::internal());
         }
         let tx = c
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -154,9 +200,15 @@ impl SqliteRepository {
     pub(crate) fn next_queued_send_store(&self) -> AppResult<Option<SendStatus>> {
         let mut c = self.connection()?;
         let now = Utc::now().timestamp();
-        let expired = c.query_row(EXPIRED_ROWS, params![None::<&str>, now], |_| Ok(())).optional().map_err(|_| AppError::internal())?.is_some();
+        let expired = c
+            .query_row(EXPIRED_ROWS, params![None::<&str>, now], |_| Ok(()))
+            .optional()
+            .map_err(|_| AppError::internal())?
+            .is_some();
         if expired {
-            let tx = c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|_| AppError::internal())?;
+            let tx = c
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|_| AppError::internal())?;
             expire_pending(&tx, None, now)?;
             tx.commit().map_err(|_| AppError::internal())?;
         }
@@ -168,7 +220,8 @@ impl SqliteRepository {
             )
             .optional()
             .map_err(|_| AppError::internal())?;
-        row.map(|(account, id)| load_status(&c, &account, &id)).transpose()
+        row.map(|(account, id)| load_status(&c, &account, &id))
+            .transpose()
     }
     pub(crate) fn create_send_store(&self, data: &ProtectedSend) -> AppResult<SendStatus> {
         let m = &data.metadata;
@@ -237,7 +290,9 @@ impl SqliteRepository {
     }
     pub(crate) fn send_payload_store(&self, account: &str, id: &str) -> AppResult<ProtectedSend> {
         let c = self.connection()?;
-        load_row(&c, account, id, true)?.1.ok_or_else(AppError::internal)
+        load_row(&c, account, id, true)?
+            .1
+            .ok_or_else(AppError::internal)
     }
     pub(crate) fn sends_store(&self, account: &str) -> AppResult<Vec<SendStatus>> {
         let c = self.connection()?;
@@ -248,9 +303,7 @@ impl SqliteRepository {
             .map_err(|_| AppError::internal())?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| AppError::internal())?;
-        ids.iter()
-            .map(|id| load_status(&c, account, id))
-            .collect()
+        ids.iter().map(|id| load_status(&c, account, id)).collect()
     }
     pub(crate) fn send_by_idempotency_store(
         &self,
@@ -494,9 +547,18 @@ impl SqliteRepository {
         let observed_at = Utc::now().timestamp();
         tx.execute("INSERT INTO send_receipts(outbox_id,attempt_id,evidence,protected,observed_at) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(outbox_id,attempt_id,evidence) DO UPDATE SET protected=excluded.protected,observed_at=excluded.observed_at",params![receipt.outbox_id,receipt.attempt_id,name(receipt.evidence)?,receipt.protected,observed_at]).map_err(|_|AppError::internal())?;
         let cleared_error = if receipt.evidence != SendEvidence::Unknown {
-            tx.execute("DELETE FROM send_failures WHERE outbox_id=?1", [&receipt.outbox_id]).map_err(|_|AppError::internal())? != 0
-        } else { false };
-        if cleared_error { status.error_code = None; }
+            tx.execute(
+                "DELETE FROM send_failures WHERE outbox_id=?1",
+                [&receipt.outbox_id],
+            )
+            .map_err(|_| AppError::internal())?
+                != 0
+        } else {
+            false
+        };
+        if cleared_error {
+            status.error_code = None;
+        }
         if changed || cleared_error {
             status.updated_at = observed_at;
             save(&tx, &status)?;
@@ -507,7 +569,12 @@ impl SqliteRepository {
     pub(crate) fn send_receipt_store(&self, account: &str, id: &str) -> AppResult<Option<Vec<u8>>> {
         self.connection()?.query_row("SELECT r.protected FROM send_receipts r JOIN send_outbox o ON o.id=r.outbox_id WHERE o.account_id=?1 AND o.id=?2 ORDER BY r.observed_at DESC,r.rowid DESC LIMIT 1",params![account,id],|r|r.get(0)).optional().map_err(|_|AppError::internal())
     }
-    pub(crate) fn cancel_send_store(&self, account: &str, id: &str, code: Option<&str>) -> AppResult<SendStatus> {
+    pub(crate) fn cancel_send_store(
+        &self,
+        account: &str,
+        id: &str,
+        code: Option<&str>,
+    ) -> AppResult<SendStatus> {
         let mut c = self.connection()?;
         let tx = c
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -523,8 +590,11 @@ impl SqliteRepository {
             ));
         }
         if let Some(code) = code {
-            tx.execute("INSERT INTO send_failures(outbox_id,error_code) VALUES(?1,?2)", params![id, code])
-                .map_err(|_| AppError::internal())?;
+            tx.execute(
+                "INSERT INTO send_failures(outbox_id,error_code) VALUES(?1,?2)",
+                params![id, code],
+            )
+            .map_err(|_| AppError::internal())?;
             status.error_code = Some(code.to_owned());
         }
         status.state = SendState::Canceled;
@@ -553,7 +623,12 @@ impl SqliteRepository {
         status.state = SendState::Unknown;
         status.evidence = Some(SendEvidence::Unknown);
         // Persist only a bounded machine code, never provider messages or payloads.
-        let code = if !code.is_empty() && code.len() <= 64 && code.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_') {
+        let code = if !code.is_empty()
+            && code.len() <= 64
+            && code
+                .bytes()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
+        {
             code
         } else {
             "PROVIDER_SUBMIT_FAILED"

@@ -95,37 +95,134 @@ fn run(
         let view =
             app.prepare_live_filehelper_local(&account, text, "live-sessions-owned-view", true)?;
 
-        let contacts=app.live_contacts_search_local(&account,&view.view_id,None,Some("gh_"),"article-publisher-discovery")?;
-        let mut candidates=contacts.rows.iter().filter(|c|werc_domain::article_history::publisher_valid(&c.anchor.username)&&c.delete_flag.unwrap_or(0)==0).collect::<Vec<_>>();
-        candidates.sort_by_key(|c|if c.nickname.as_deref().is_some_and(|n|n.contains("人民日报")||n.contains("微信公众平台")||n.contains("腾讯新闻")){0}else{1});
-        let mut rejected=Vec::new();let mut selected=None;
-        for publisher in candidates.into_iter().take(5){
-            match app.article_action_local(&account,werc_application::articles::ArticleAction::History{publisher:publisher.anchor.username.clone(),cursor:None},"article-native-history-first") {
-                Ok(first)=>{let page:werc_domain::article_history::ArticleHistoryPage=serde_json::from_value(first).map_err(|_|error("HISTORY_FORMAT"))?;selected=Some((publisher,page));break;},
-                Err(e) if e.code=="ARTICLE_HISTORY_SERVER_ERROR"=>rejected.push(e.message),Err(e)=>return Err(e),
+        let contacts = app.live_contacts_search_local(
+            &account,
+            &view.view_id,
+            None,
+            Some("gh_"),
+            "article-publisher-discovery",
+        )?;
+        let mut candidates = contacts
+            .rows
+            .iter()
+            .filter(|c| {
+                werc_domain::article_history::publisher_valid(&c.anchor.username)
+                    && c.delete_flag.unwrap_or(0) == 0
+            })
+            .collect::<Vec<_>>();
+        candidates.sort_by_key(|c| {
+            if c.nickname.as_deref().is_some_and(|n| {
+                n.contains("人民日报") || n.contains("微信公众平台") || n.contains("腾讯新闻")
+            }) {
+                0
+            } else {
+                1
+            }
+        });
+        let mut rejected = Vec::new();
+        let mut selected = None;
+        for publisher in candidates.into_iter().take(5) {
+            match app.article_action_local(
+                &account,
+                werc_application::articles::ArticleAction::History {
+                    publisher: publisher.anchor.username.clone(),
+                    cursor: None,
+                },
+                "article-native-history-first",
+            ) {
+                Ok(first) => {
+                    let page: werc_domain::article_history::ArticleHistoryPage =
+                        serde_json::from_value(first).map_err(|_| error("HISTORY_FORMAT"))?;
+                    selected = Some((publisher, page));
+                    break;
+                }
+                Err(e) if e.code == "ARTICLE_HISTORY_SERVER_ERROR" => rejected.push(e.message),
+                Err(e) => return Err(e),
             }
         }
-        let (publisher,page)=selected.ok_or_else(||AppError::new("NO_READABLE_PUBLISHER_SAMPLE",&format!("独立样本返回：{rejected:?}")))?;
-        let second=if let Some(cursor)=&page.next_cursor{Some(app.article_action_local(&account,werc_application::articles::ArticleAction::History{publisher:publisher.anchor.username.clone(),cursor:Some(cursor.clone())},"article-native-history-next")?)}else{None};
-        let mut fetched=0;let mut fetch_error=None;let mut exported=Vec::new();let mut body_mode=None;let mut cached_images=0;let mut image_errors=Vec::new();
-        if let Some(article)=page.data.first(){
-            match app.fetch_article_local(&account,&article.url,"article-real-public-body") {
-                Ok(preview)=>{
-                    let saved=app.confirm_article_local(&account,&preview.id,preview.revision,true)?;
-                    fetched+=1;body_mode=saved.record.saved.as_ref().map(|a|a.source_mode.clone());
-                    for index in 0..saved.record.saved.as_ref().map_or(0,|a|a.images.len()).min(3){match app.cache_article_image_local(&account,&saved.id,index,"article-real-image"){Ok(m)=>{let (_,b)=app.article_image_contents_local(&account,&m.id)?;if b.len()!=m.size{return Err(error("ARTICLE_IMAGE_READBACK"));}cached_images+=1;},Err(e)=>image_errors.push(e.code)}}
-                    for format in [werc_application::articles::ArticleExportFormat::Json,werc_application::articles::ArticleExportFormat::Md,werc_application::articles::ArticleExportFormat::Html,werc_application::articles::ArticleExportFormat::Xlsx,werc_application::articles::ArticleExportFormat::Zip]{
-                        let out=app.export_articles_local(&account,&[saved.id.clone()],format,"article-real-format")?;
+        let (publisher, page) = selected.ok_or_else(|| {
+            AppError::new(
+                "NO_READABLE_PUBLISHER_SAMPLE",
+                &format!("独立样本返回：{rejected:?}"),
+            )
+        })?;
+        let second = if let Some(cursor) = &page.next_cursor {
+            Some(app.article_action_local(
+                &account,
+                werc_application::articles::ArticleAction::History {
+                    publisher: publisher.anchor.username.clone(),
+                    cursor: Some(cursor.clone()),
+                },
+                "article-native-history-next",
+            )?)
+        } else {
+            None
+        };
+        let mut fetched = 0;
+        let mut fetch_error = None;
+        let mut exported = Vec::new();
+        let mut body_mode = None;
+        let mut cached_images = 0;
+        let mut image_errors = Vec::new();
+        if let Some(article) = page.data.first() {
+            match app.fetch_article_local(&account, &article.url, "article-real-public-body") {
+                Ok(preview) => {
+                    let saved =
+                        app.confirm_article_local(&account, &preview.id, preview.revision, true)?;
+                    fetched += 1;
+                    body_mode = saved.record.saved.as_ref().map(|a| a.source_mode.clone());
+                    for index in 0..saved
+                        .record
+                        .saved
+                        .as_ref()
+                        .map_or(0, |a| a.images.len())
+                        .min(3)
+                    {
+                        match app.cache_article_image_local(
+                            &account,
+                            &saved.id,
+                            index,
+                            "article-real-image",
+                        ) {
+                            Ok(m) => {
+                                let (_, b) = app.article_image_contents_local(&account, &m.id)?;
+                                if b.len() != m.size {
+                                    return Err(error("ARTICLE_IMAGE_READBACK"));
+                                }
+                                cached_images += 1;
+                            }
+                            Err(e) => image_errors.push(e.code),
+                        }
+                    }
+                    for format in [
+                        werc_application::articles::ArticleExportFormat::Json,
+                        werc_application::articles::ArticleExportFormat::Md,
+                        werc_application::articles::ArticleExportFormat::Html,
+                        werc_application::articles::ArticleExportFormat::Xlsx,
+                        werc_application::articles::ArticleExportFormat::Zip,
+                    ] {
+                        let out = app.export_articles_local(
+                            &account,
+                            &[saved.id.clone()],
+                            format,
+                            "article-real-format",
+                        )?;
                         // Verification artifacts contain only this selected public article.
-                        std::fs::write(output.join(format!("public-article.{}",format.extension())),&out.bytes).map_err(|_|error("OUTPUT"))?;
+                        std::fs::write(
+                            output.join(format!("public-article.{}", format.extension())),
+                            &out.bytes,
+                        )
+                        .map_err(|_| error("OUTPUT"))?;
                         exported.push(serde_json::json!({"format":format.extension(),"bytes":out.bytes.len(),"sha256":hex::encode(Sha256::digest(&out.bytes))}));
                     }
-                },Err(e)=>fetch_error=Some(e.code),
+                }
+                Err(e) => fetch_error = Some(e.code),
             }
         }
-        let after=digests(&paths)?;
-        Ok(serde_json::json!({"passed":before==after && fetched>0 && fetch_error.is_none() && image_errors.is_empty(),"native_history_passed":true,"public_body_passed":fetched>0 && fetch_error.is_none(),"abi":26,"native_first_rows":page.data.len(),"unavailable_sample_count":rejected.len(),"native_second_rows":second.as_ref().and_then(|v|v["data"].as_array()).map(Vec::len),"end_reached":page.end_reached,"skipped":page.skipped,"body_mode":body_mode,"cached_images":cached_images,"image_errors":image_errors,"public_bodies_saved":fetched,"public_body_error":fetch_error,"exports":exported,"source_db_wal_shm_bytes_unchanged":before==after,"messages_sent":false,"normal_product_state_opened":false,"complete_product":false}))
-
+        let after = digests(&paths)?;
+        Ok(
+            serde_json::json!({"passed":before==after && fetched>0 && fetch_error.is_none() && image_errors.is_empty(),"native_history_passed":true,"public_body_passed":fetched>0 && fetch_error.is_none(),"abi":26,"native_first_rows":page.data.len(),"unavailable_sample_count":rejected.len(),"native_second_rows":second.as_ref().and_then(|v|v["data"].as_array()).map(Vec::len),"end_reached":page.end_reached,"skipped":page.skipped,"body_mode":body_mode,"cached_images":cached_images,"image_errors":image_errors,"public_bodies_saved":fetched,"public_body_error":fetch_error,"exports":exported,"source_db_wal_shm_bytes_unchanged":before==after,"messages_sent":false,"normal_product_state_opened":false,"complete_product":false}),
+        )
     })();
     provider.disconnect(None)?;
     app.clear_live_filehelper_local()?;
@@ -148,7 +245,9 @@ fn main() {
         &args[5],
     ) {
         Ok(v) => v,
-        Err(e) => serde_json::json!({"passed":false,"error":e.code,"detail":e.message,"messages_sent":false}),
+        Err(e) => {
+            serde_json::json!({"passed":false,"error":e.code,"detail":e.message,"messages_sent":false})
+        }
     };
     let mut f = std::fs::OpenOptions::new()
         .write(true)

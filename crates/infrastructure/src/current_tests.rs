@@ -12,35 +12,62 @@ fn v21_settings_upgrade_preserves_wal_and_creates_one_verified_backup() {
     let repo = SqliteRepository::open(&path).unwrap();
     assert_eq!(repo.accounts().unwrap()[0].label, "settings WAL fixture");
     assert_eq!(
-        old.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(),
+        old.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
         23
     );
-    assert!(repo.page_settings_changes("owned-v21", None, 20).unwrap().is_empty());
-    let backups: Vec<_> = std::fs::read_dir(&root).unwrap().map(Result::unwrap)
-        .filter(|p| p.file_name().to_string_lossy().contains("pre-v22-")).collect();
+    assert!(
+        repo.page_settings_changes("owned-v21", None, 20)
+            .unwrap()
+            .is_empty()
+    );
+    let backups: Vec<_> = std::fs::read_dir(&root)
+        .unwrap()
+        .map(Result::unwrap)
+        .filter(|p| p.file_name().to_string_lossy().contains("pre-v22-"))
+        .collect();
     assert_eq!(backups.len(), 1);
     let backup = Connection::open_with_flags(
-        backups[0].path(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-    ).unwrap();
+        backups[0].path(),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
     assert_eq!(
-        backup.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(),
+        backup
+            .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
         21
     );
     assert_eq!(
-        backup.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).unwrap(),
+        backup
+            .query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))
+            .unwrap(),
         "ok"
     );
     assert_eq!(
-        backup.query_row("SELECT label FROM accounts WHERE id='owned-v21'", [], |r| r.get::<_, String>(0)).unwrap(),
+        backup
+            .query_row("SELECT label FROM accounts WHERE id='owned-v21'", [], |r| r
+                .get::<_, String>(0))
+            .unwrap(),
         "settings WAL fixture"
     );
-    assert!(backup.prepare("SELECT * FROM wechat_settings_changes").is_err());
+    assert!(
+        backup
+            .prepare("SELECT * FROM wechat_settings_changes")
+            .is_err()
+    );
     drop(backup);
     drop(repo);
     drop(old);
     drop(SqliteRepository::open(&path).unwrap());
-    assert_eq!(std::fs::read_dir(&root).unwrap().map(Result::unwrap)
-        .filter(|p| p.file_name().to_string_lossy().contains("pre-v22-")).count(), 1);
+    assert_eq!(
+        std::fs::read_dir(&root)
+            .unwrap()
+            .map(Result::unwrap)
+            .filter(|p| p.file_name().to_string_lossy().contains("pre-v22-"))
+            .count(),
+        1
+    );
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -52,23 +79,47 @@ fn pending_task_check_is_not_truncated_by_completed_history() {
     {
         let c = repo.connection().unwrap();
         let operation = werc_domain::operation::Operation {
-            id:"old-pending".into(), account_id:account.clone(), creator_id:"owned".into(),
-            kind:"audio.inspect".into(), asset_id:"owned".into(), request_digest:"owned".into(),
-            state:werc_domain::operation::OperationState::Queued, created_at:Utc::now().to_rfc3339(),
-            updated_at:Utc::now().to_rfc3339(), result:None,error_code:None,
+            id: "old-pending".into(),
+            account_id: account.clone(),
+            creator_id: "owned".into(),
+            kind: "audio.inspect".into(),
+            asset_id: "owned".into(),
+            request_digest: "owned".into(),
+            state: werc_domain::operation::OperationState::Queued,
+            created_at: Utc::now().to_rfc3339(),
+            updated_at: Utc::now().to_rfc3339(),
+            result: None,
+            error_code: None,
         };
         for index in 0..202 {
-            let mut row=operation.clone();row.id=format!("owned-task-{index}");
-            if index>0 {row.state=werc_domain::operation::OperationState::Succeeded;}
+            let mut row = operation.clone();
+            row.id = format!("owned-task-{index}");
+            if index > 0 {
+                row.state = werc_domain::operation::OperationState::Succeeded;
+            }
             c.execute("INSERT INTO operations(id,account_id,creator_id,idempotency_key,state,record) VALUES(?1,?2,'owned',?1,?3,?4)",
                 params![row.id,account,if index==0 {"queued"} else {"succeeded"},serde_json::to_string(&row).unwrap()]).unwrap();
         }
     }
-    assert!(repo.operations(&account).unwrap().iter().all(|o|o.state==werc_domain::operation::OperationState::Succeeded));
+    assert!(
+        repo.operations(&account)
+            .unwrap()
+            .iter()
+            .all(|o| o.state == werc_domain::operation::OperationState::Succeeded)
+    );
     assert!(repo.has_pending_tasks(&account).unwrap());
     assert!(!repo.has_pending_tasks(&other).unwrap());
-    assert_eq!(repo.remove_account(&account).unwrap_err().code,"ACCOUNT_BUSY");
-    repo.connection().unwrap().execute("UPDATE operations SET state='canceled' WHERE account_id=?1 AND state='queued'",[&account]).unwrap();
+    assert_eq!(
+        repo.remove_account(&account).unwrap_err().code,
+        "ACCOUNT_BUSY"
+    );
+    repo.connection()
+        .unwrap()
+        .execute(
+            "UPDATE operations SET state='canceled' WHERE account_id=?1 AND state='queued'",
+            [&account],
+        )
+        .unwrap();
     assert!(!repo.has_pending_tasks(&account).unwrap());
     repo.remove_account(&account).unwrap();
 }
@@ -81,15 +132,28 @@ fn update_waits_for_due_and_submitting_sends_but_not_future_schedules() {
     {
         let c = repo.connection().unwrap();
         c.execute("INSERT INTO send_outbox(id,account_id,creator_id,idempotency_digest,metadata,state,wrapped_key,nonce,ciphertext,approval_expires_at,updated_at) VALUES('owned-timed',?1,'desktop','owned',?2,'queued',x'00',x'00',x'00',?3,?4)", params![account, serde_json::json!({"expires_at": now + 600}).to_string(), now + 300, now]).unwrap();
-        c.execute("INSERT INTO send_schedules VALUES('owned-timed',?1)", [now + 240]).unwrap();
+        c.execute(
+            "INSERT INTO send_schedules VALUES('owned-timed',?1)",
+            [now + 240],
+        )
+        .unwrap();
     }
     assert!(!repo.has_active_update_tasks().unwrap());
     assert!(repo.next_queued_send_store().unwrap().is_none());
-    repo.connection().unwrap().execute("UPDATE send_schedules SET scheduled_at=?1", [now - 1]).unwrap();
+    repo.connection()
+        .unwrap()
+        .execute("UPDATE send_schedules SET scheduled_at=?1", [now - 1])
+        .unwrap();
     assert!(repo.has_active_update_tasks().unwrap());
-    repo.connection().unwrap().execute("UPDATE send_outbox SET approval_expires_at=?1", [now - 1]).unwrap();
+    repo.connection()
+        .unwrap()
+        .execute("UPDATE send_outbox SET approval_expires_at=?1", [now - 1])
+        .unwrap();
     assert!(!repo.has_active_update_tasks().unwrap());
-    repo.connection().unwrap().execute("UPDATE send_outbox SET state='submitting'", []).unwrap();
+    repo.connection()
+        .unwrap()
+        .execute("UPDATE send_outbox SET state='submitting'", [])
+        .unwrap();
     assert!(repo.has_active_update_tasks().unwrap());
 }
 

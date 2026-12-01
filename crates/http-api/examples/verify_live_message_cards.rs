@@ -200,7 +200,10 @@ fn run(
                     if !selected.insert((card.source.clone(), card.local_id.clone())) {
                         return Err(error("DUPLICATE_CARD"));
                     }
-                    let werc_domain::message_card::DisplayContent::Card(content) = &card.content else { continue };
+                    let werc_domain::message_card::DisplayContent::Card(content) = &card.content
+                    else {
+                        continue;
+                    };
                     match content {
                         MessageCard::Contact { .. }
                         | MessageCard::Location { .. }

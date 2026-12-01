@@ -115,7 +115,8 @@ pub(super) fn signal_startup_result(ready: bool) -> std::io::Result<()> {
     Ok(())
 }
 fn portable_update_notice(app: &tauri::AppHandle) -> Option<AppError> {
-    let profile = profile_directory::selected(std::env::args_os().skip(1)).ok()?
+    let profile = profile_directory::selected(std::env::args_os().skip(1))
+        .ok()?
         .or_else(|| app.path().app_local_data_dir().ok())?;
     let path = profile.join("portable-update-error.txt");
     let value = std::fs::read_to_string(&path).ok()?;
@@ -412,8 +413,13 @@ pub(super) async fn install_update(
                 None
             };
             let desktop = app.state::<DesktopState>();
-            let _install = desktop.application.pause_background_work().ok_or_else(tasks_active)?;
-            if pending_tasks(&desktop)? { return Err(tasks_active()); }
+            let _install = desktop
+                .application
+                .pause_background_work()
+                .ok_or_else(tasks_active)?;
+            if pending_tasks(&desktop)? {
+                return Err(tasks_active());
+            }
             let api_was_enabled = desktop.application.status().api_enabled;
             desktop.application.enable_api(false);
             let install = (|| {

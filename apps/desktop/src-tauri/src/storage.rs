@@ -148,9 +148,20 @@ pub(super) async fn scan_storage(
             clearable: true,
             note: "仅清理三个程序诊断日志。",
         });
-        let update_directory = handle.path().app_cache_dir().map_err(|_| AppError::new("STORAGE_IO", "无法定位更新缓存"))?.join("updates");
+        let update_directory = handle
+            .path()
+            .app_cache_dir()
+            .map_err(|_| AppError::new("STORAGE_IO", "无法定位更新缓存"))?
+            .join("updates");
         let (bytes, files) = size(&update_directory, &lease)?;
-        categories.push(Category { id: "updates", label: "更新下载缓存", bytes, files, clearable: true, note: "仅清理本程序的临时更新包；清理后需重新下载。" });
+        categories.push(Category {
+            id: "updates",
+            label: "更新下载缓存",
+            bytes,
+            files,
+            clearable: true,
+            note: "仅清理本程序的临时更新包；清理后需重新下载。",
+        });
         for (id, label, path, note) in [
             (
                 "models",
@@ -209,9 +220,18 @@ pub(super) async fn clear_storage_category(
 ) -> Result<usize, AppError> {
     tauri::async_runtime::spawn_blocking(move || match category.as_str() {
         "updates" => {
-            let directory = handle.path().app_cache_dir().map_err(|_| AppError::new("STORAGE_IO", "无法定位更新缓存"))?.join("updates");
+            let directory = handle
+                .path()
+                .app_cache_dir()
+                .map_err(|_| AppError::new("STORAGE_IO", "无法定位更新缓存"))?
+                .join("updates");
             let meta = std::fs::symlink_metadata(&directory);
-            if meta.as_ref().is_ok_and(|m| !ordinary(m)) { return Err(AppError::new("STORAGE_LINK", "更新缓存目录经过链接，未清理")); }
+            if meta.as_ref().is_ok_and(|m| !ordinary(m)) {
+                return Err(AppError::new(
+                    "STORAGE_LINK",
+                    "更新缓存目录经过链接，未清理",
+                ));
+            }
             handle.state::<updates::Updates>().clear_cache(&directory)
         }
         "logs" => {

@@ -129,8 +129,12 @@ impl FavoriteWindow {
                 || r.xml.as_ref().is_some_and(|x| x.len() > MAX_XML)
                 || r.source_user.as_ref().is_some_and(|v| v.len() > 256)
                 || r.conversation.as_ref().is_some_and(|v| v.len() > 256)
-                || r.tags.as_ref().is_some_and(|tags| tags.len() > 128 || tags.iter().any(|tag|
-                    tag.is_empty() || tag.len() > 256 || tag.chars().any(char::is_control)))
+                || r.tags.as_ref().is_some_and(|tags| {
+                    tags.len() > 128
+                        || tags.iter().any(|tag| {
+                            tag.is_empty() || tag.len() > 256 || tag.chars().any(char::is_control)
+                        })
+                })
                 || !matches!(
                     r.content_status.as_str(),
                     "parsed" | "invalid" | "missing" | "oversized" | "unsupported"

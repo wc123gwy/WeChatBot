@@ -1,16 +1,16 @@
 #![cfg(windows)]
-#[path="support/owned_directory.rs"]
-mod owned_directory;
+#[path = "live_read/articles.rs"]
+mod articles;
 #[path = "live_read/backfill.rs"]
 mod backfill;
 #[path = "live_read/calendar.rs"]
 mod calendar;
-#[path = "live_read/concurrency.rs"]
-mod concurrency;
 #[path = "live_read/capture.rs"]
 mod captures;
 #[path = "live_read/client_quote.rs"]
 mod client_quote;
+#[path = "live_read/concurrency.rs"]
+mod concurrency;
 #[path = "live_read/search.rs"]
 mod cross_search;
 #[path = "live_read/directory_export.rs"]
@@ -27,8 +27,8 @@ mod live_exports;
 mod moment_media;
 #[path = "live_read/moment_preservation.rs"]
 mod moment_preservation;
-#[path = "live_read/articles.rs"]
-mod articles;
+#[path = "support/owned_directory.rs"]
+mod owned_directory;
 #[path = "live_read/special_records.rs"]
 mod special_records;
 use sha2::{Digest, Sha256};
@@ -70,7 +70,12 @@ struct Reader {
     quote_calls: AtomicUsize,
     quote_source_ids: Mutex<Vec<String>>,
     quote_submit_pause: Mutex<Option<QuoteSubmitPause>>,
-    quote_observation: Mutex<Option<(werc_domain::receive::ReceivedRoute, werc_domain::receive::ReceivedText)>>,
+    quote_observation: Mutex<
+        Option<(
+            werc_domain::receive::ReceivedRoute,
+            werc_domain::receive::ReceivedText,
+        )>,
+    >,
     compressed_text: AtomicBool,
     sender_envelope: AtomicBool,
     moment_media_enabled: AtomicBool,
@@ -78,19 +83,57 @@ struct Reader {
 }
 type QuoteSubmitPause = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
 impl CapabilityProvider for Reader {
-    fn decode_image_cache(&self,sample:&[u8],key:&ImageCacheKey,cancel:&AtomicBool)->AppResult<zeroize::Zeroizing<Vec<u8>>>{WindowsWechatProvider.decode_image_cache(sample,key,cancel)}
-    fn recover_image_cache_key(&self,_account:&str,sample:&[u8],cancel:&AtomicBool)->AppResult<ImageCacheKey>{
-        let key=ImageCacheKey{aes:None,xor:Some(0x42)};WindowsWechatProvider.decode_image_cache(sample,&key,cancel)?;Ok(key)
+    fn decode_image_cache(
+        &self,
+        sample: &[u8],
+        key: &ImageCacheKey,
+        cancel: &AtomicBool,
+    ) -> AppResult<zeroize::Zeroizing<Vec<u8>>> {
+        WindowsWechatProvider.decode_image_cache(sample, key, cancel)
     }
-    fn fetch_contact_avatar(&self,_account:&str,url:&str,cancel:&AtomicBool)->AppResult<zeroize::Zeroizing<Vec<u8>>>{
-        assert_eq!(url,"https://wx.qlogo.cn/owned-avatar");
-        if cancel.load(Ordering::SeqCst){return Err(AppError::new("QUERY_CANCELED","owned"));}
-        Ok(werc_domain::image::canonical_png(include_bytes!("../../../tests/fixtures/owned-image.png"))?.1)
+    fn recover_image_cache_key(
+        &self,
+        _account: &str,
+        sample: &[u8],
+        cancel: &AtomicBool,
+    ) -> AppResult<ImageCacheKey> {
+        let key = ImageCacheKey {
+            aes: None,
+            xor: Some(0x42),
+        };
+        WindowsWechatProvider.decode_image_cache(sample, &key, cancel)?;
+        Ok(key)
     }
-    fn read_live_contacts_filtered(&self,account:&str,database:&str,fingerprint:&str,after:Option<&LiveContactContinuation>,query:Option<&str>,cancel:&AtomicBool)->AppResult<(String,LiveContactWindow)>{
-        if query.is_none(){return self.read_live_contacts(account,database,fingerprint,after,cancel);}
+    fn fetch_contact_avatar(
+        &self,
+        _account: &str,
+        url: &str,
+        cancel: &AtomicBool,
+    ) -> AppResult<zeroize::Zeroizing<Vec<u8>>> {
+        assert_eq!(url, "https://wx.qlogo.cn/owned-avatar");
+        if cancel.load(Ordering::SeqCst) {
+            return Err(AppError::new("QUERY_CANCELED", "owned"));
+        }
+        Ok(werc_domain::image::canonical_png(include_bytes!(
+            "../../../tests/fixtures/owned-image.png"
+        ))?
+        .1)
+    }
+    fn read_live_contacts_filtered(
+        &self,
+        account: &str,
+        database: &str,
+        fingerprint: &str,
+        after: Option<&LiveContactContinuation>,
+        query: Option<&str>,
+        cancel: &AtomicBool,
+    ) -> AppResult<(String, LiveContactWindow)> {
+        if query.is_none() {
+            return self.read_live_contacts(account, database, fingerprint, after, cancel);
+        }
         if query == Some("@chatroom") {
-            let (fp, mut page) = self.read_live_contacts(account, database, fingerprint, None, cancel)?;
+            let (fp, mut page) =
+                self.read_live_contacts(account, database, fingerprint, None, cancel)?;
             page.rows.truncate(3);
             page.has_more = false;
             page.rows[0].anchor.username = "owned@chatroom".into();
@@ -99,28 +142,93 @@ impl CapabilityProvider for Reader {
             page.rows[1].delete_flag = Some(1);
             return Ok((fp, page));
         }
-        let(fp,mut page)=self.read_live_contacts(account,database,fingerprint,None,cancel)?;
-        let boundary=LiveContactContinuation{source_fingerprint:fp.clone(),anchor:page.rows.last().unwrap().anchor.clone(),search_query:None};
-        page.rows.extend(self.read_live_contacts(account,database,fingerprint,Some(&boundary),cancel)?.1.rows);
-        page.rows.retain(|r|r.matches_query(query.unwrap())&&after.is_none_or(|a|r.anchor.key()>a.anchor.key()));
-        page.has_more=page.rows.len()>200;page.rows.truncate(200);Ok((fp,page))
+        let (fp, mut page) =
+            self.read_live_contacts(account, database, fingerprint, None, cancel)?;
+        let boundary = LiveContactContinuation {
+            source_fingerprint: fp.clone(),
+            anchor: page.rows.last().unwrap().anchor.clone(),
+            search_query: None,
+        };
+        page.rows.extend(
+            self.read_live_contacts(account, database, fingerprint, Some(&boundary), cancel)?
+                .1
+                .rows,
+        );
+        page.rows.retain(|r| {
+            r.matches_query(query.unwrap()) && after.is_none_or(|a| r.anchor.key() > a.anchor.key())
+        });
+        page.has_more = page.rows.len() > 200;
+        page.rows.truncate(200);
+        Ok((fp, page))
     }
-    fn article_history(&self,_account:&str,publisher:&str,_cursor:Option<&str>,_cancel:&AtomicBool)->AppResult<werc_domain::article_history::ArticleHistoryPage>{
-        if publisher=="gh_missing"{return Err(AppError::new("ARTICLE_HISTORY_SERVER_ERROR","owned"));}
-        Ok(werc_domain::article_history::ArticleHistoryPage{publisher:publisher.into(),data:vec![werc_domain::article_history::ArticleSummary{url:"https://mp.weixin.qq.com/s/owned".into(),title:"自动化测试".into(),published_at:None}],next_cursor:None,end_reached:true,skipped:0,source_mode:"native_authenticated".into()})
+    fn article_history(
+        &self,
+        _account: &str,
+        publisher: &str,
+        _cursor: Option<&str>,
+        _cancel: &AtomicBool,
+    ) -> AppResult<werc_domain::article_history::ArticleHistoryPage> {
+        if publisher == "gh_missing" {
+            return Err(AppError::new("ARTICLE_HISTORY_SERVER_ERROR", "owned"));
+        }
+        Ok(werc_domain::article_history::ArticleHistoryPage {
+            publisher: publisher.into(),
+            data: vec![werc_domain::article_history::ArticleSummary {
+                url: "https://mp.weixin.qq.com/s/owned".into(),
+                title: "自动化测试".into(),
+                published_at: None,
+            }],
+            next_cursor: None,
+            end_reached: true,
+            skipped: 0,
+            source_mode: "native_authenticated".into(),
+        })
     }
 
-    fn fetch_article_image(&self,_account:&str,_url:&str,cancel:&AtomicBool)->AppResult<werc_domain::articles::ArticleImageBytes>{
-        if cancel.load(Ordering::SeqCst){return Err(AppError::new("QUERY_CANCELED","owned"));}
-        let bytes=include_bytes!("../../../tests/fixtures/owned-image.png");
-        let (_,bytes)=werc_domain::image::canonical_png(bytes)?;
-        Ok(werc_domain::articles::ArticleImageBytes{bytes,mime:"image/png".into(),extension:"png".into()})
+    fn fetch_article_image(
+        &self,
+        _account: &str,
+        _url: &str,
+        cancel: &AtomicBool,
+    ) -> AppResult<werc_domain::articles::ArticleImageBytes> {
+        if cancel.load(Ordering::SeqCst) {
+            return Err(AppError::new("QUERY_CANCELED", "owned"));
+        }
+        let bytes = include_bytes!("../../../tests/fixtures/owned-image.png");
+        let (_, bytes) = werc_domain::image::canonical_png(bytes)?;
+        Ok(werc_domain::articles::ArticleImageBytes {
+            bytes,
+            mime: "image/png".into(),
+            extension: "png".into(),
+        })
     }
-    fn fetch_article(&self,_account:&str,url:&str,cancel:&AtomicBool)->AppResult<werc_domain::articles::Article>{
-        while self.wait.load(Ordering::SeqCst){if cancel.load(Ordering::SeqCst){return Err(AppError::new("QUERY_CANCELED","owned cancellation"));}std::thread::sleep(std::time::Duration::from_millis(5));}
-        if url.ends_with("/missing"){return Err(AppError::new("ARTICLE_LOGIN_REQUIRED","自动化测试登录失效"));}
-        let body=self.body.lock().unwrap().clone();
-        werc_domain::articles::parse_article(url,&format!("<h1 id='activity-name'>自动化测试文章</h1><span id='js_name'>自有样本</span><div id='js_content'><p>{body}</p><img data-src='https://mmbiz.qpic.cn/owned'></div>"),"public_web",1)
+    fn fetch_article(
+        &self,
+        _account: &str,
+        url: &str,
+        cancel: &AtomicBool,
+    ) -> AppResult<werc_domain::articles::Article> {
+        while self.wait.load(Ordering::SeqCst) {
+            if cancel.load(Ordering::SeqCst) {
+                return Err(AppError::new("QUERY_CANCELED", "owned cancellation"));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        if url.ends_with("/missing") {
+            return Err(AppError::new(
+                "ARTICLE_LOGIN_REQUIRED",
+                "自动化测试登录失效",
+            ));
+        }
+        let body = self.body.lock().unwrap().clone();
+        werc_domain::articles::parse_article(
+            url,
+            &format!(
+                "<h1 id='activity-name'>自动化测试文章</h1><span id='js_name'>自有样本</span><div id='js_content'><p>{body}</p><img data-src='https://mmbiz.qpic.cn/owned'></div>"
+            ),
+            "public_web",
+            1,
+        )
     }
     fn automatic_message_sources(
         &self,
@@ -256,10 +364,15 @@ impl CapabilityProvider for Reader {
         };
         assert_eq!(s.source.text, expected_body);
         self.quote_calls.fetch_add(1, Ordering::SeqCst);
-        self.quote_source_ids.lock().unwrap().push(s.source.server_id.clone());
+        self.quote_source_ids
+            .lock()
+            .unwrap()
+            .push(s.source.server_id.clone());
         if let Some((entered, resume)) = self.quote_submit_pause.lock().unwrap().take() {
             entered.send(()).unwrap();
-            resume.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+            resume
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
         }
         Ok(SendReceipt {
             outbox_id: s.submission.outbox_id.into(),
@@ -304,7 +417,9 @@ impl CapabilityProvider for Reader {
         Ok((
             "c".repeat(64),
             LiveGroupWindow {
-                cached_pins: Some(vec![LiveGroupPin{server_id:"18446744073709551615".into()}]),
+                cached_pins: Some(vec![LiveGroupPin {
+                    server_id: "18446744073709551615".into(),
+                }]),
                 schema_version: 1,
                 username: if self.invalid_group.load(Ordering::SeqCst) {
                     "wrong@chatroom".into()
@@ -317,7 +432,7 @@ impl CapabilityProvider for Reader {
                 has_more: selection.after.is_none(),
                 rows: range
                     .map(|n| LiveGroupMember {
-                        group_nickname:None,
+                        group_nickname: None,
                         anchor: LiveGroupAnchor {
                             row_id: n.to_string(),
                             member_id: Some(n.to_string()),
@@ -386,13 +501,15 @@ impl CapabilityProvider for Reader {
                         nickname: Some("自有昵称".into()),
                         remark: (friend_fixture && n == 1).then(|| "Owned remark".into()),
                         alias: None,
-                        local_type: Some(i64::from(friend_fixture && matches!(n, 1 | 2 | 3 | 4 | 201))),
+                        local_type: Some(i64::from(
+                            friend_fixture && matches!(n, 1 | 2 | 3 | 4 | 201),
+                        )),
                         delete_flag: (friend_fixture && n == 2).then_some(1),
                         verify_flag: None,
                         contact_flag: None,
                         business_type: None,
-            avatar_url: (n==201).then(||"https://wx.qlogo.cn/owned-avatar".into()),
-            description: None,
+                        avatar_url: (n == 201).then(|| "https://wx.qlogo.cn/owned-avatar".into()),
+                        description: None,
                     })
                     .collect(),
             },
@@ -475,14 +592,29 @@ impl CapabilityProvider for Reader {
         }
         Ok(MomentMediaBytes {
             moment: LiveMoment {
-                anchor: selection.anchor.clone(), content_status: "parsed".into(),
+                anchor: selection.anchor.clone(),
+                content_status: "parsed".into(),
                 content: Some(MomentContent {
-                    details: { let mut details=MomentDetails::default(); details.media=vec![MomentMediaInfo {
-                        slot: 0, kind: Some(2), title: String::new(), description: String::new(),
-                        width: None, height: None, duration: None, live_photo: false,
-                    }]; details },
-                    timestamp: 1700000000, text: "自动化测试：手动保存媒体".into(),
-                    content_type: Some(1), media_count: 1, cached_like_count: 0, cached_comment_count: 0,
+                    details: {
+                        let mut details = MomentDetails::default();
+                        details.media = vec![MomentMediaInfo {
+                            slot: 0,
+                            kind: Some(2),
+                            title: String::new(),
+                            description: String::new(),
+                            width: None,
+                            height: None,
+                            duration: None,
+                            live_photo: false,
+                        }];
+                        details
+                    },
+                    timestamp: 1700000000,
+                    text: "自动化测试：手动保存媒体".into(),
+                    content_type: Some(1),
+                    media_count: 1,
+                    cached_like_count: 0,
+                    cached_comment_count: 0,
                 }),
             },
             bytes: zeroize::Zeroizing::new(
@@ -786,14 +918,24 @@ impl CapabilityProvider for Reader {
     }
     fn acknowledge_receive(&self, _: &str, epoch: &str, sequence: u64) -> AppResult<()> {
         assert_eq!(epoch, self.context.lock().unwrap().epoch);
-        assert_eq!(sequence, self.quote_observation.lock().unwrap().as_ref().map_or(1, |(_, message)| message.sequence));
+        assert_eq!(
+            sequence,
+            self.quote_observation
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map_or(1, |(_, message)| message.sequence)
+        );
         Ok(())
     }
     fn poll_receive(&self, _: &str) -> AppResult<werc_domain::receive::ReceiveBatch> {
         if let Some((route, message)) = self.quote_observation.lock().unwrap().clone() {
             return Ok(werc_domain::receive::ReceiveBatch {
-                route: Some(route), inline_voice: None, context: self.context.lock().unwrap().clone(),
-                dropped: 0, message: Some(message),
+                route: Some(route),
+                inline_voice: None,
+                context: self.context.lock().unwrap().clone(),
+                dropped: 0,
+                message: Some(message),
             });
         }
         let body = self.body.lock().unwrap().clone();
@@ -870,7 +1012,9 @@ impl CapabilityProvider for Reader {
                 None
             }
         };
-        if let Some((_, hook)) = hook { hook(); }
+        if let Some((_, hook)) = hook {
+            hook();
+        }
         Ok(key)
     }
     fn database_salt(&self, _: &str) -> AppResult<[u8; 16]> {
@@ -2025,9 +2169,8 @@ fn recovery_quota_is_bounded_and_repeated_save_does_not_consume_another_slot() {
 }
 impl Fixture {
     fn new() -> Self {
-        let cleanup =
-            owned_directory::OwnedDirectory::new("werc-owned-live-app");
-        let directory=cleanup.0.clone();
+        let cleanup = owned_directory::OwnedDirectory::new("werc-owned-live-app");
+        let directory = cleanup.0.clone();
         let root = directory.join("account");
         let folder = root.join("db_storage/message");
         std::fs::create_dir_all(&folder).unwrap();
@@ -2108,7 +2251,7 @@ impl Fixture {
             repo,
             reader,
             app,
-            _cleanup:cleanup,
+            _cleanup: cleanup,
         }
     }
     fn prepare(&self) -> AppResult<werc_application::live_view::LivePage> {
@@ -2323,7 +2466,7 @@ fn live_voice_is_encrypted_and_survives_closed_store_reopen_without_sending_or_c
     let fpath = f.directory.join("state.sqlite3");
     let account = f.account.clone();
     let reader = f.reader.clone();
-    let _reopen_directory=f._cleanup.clone();
+    let _reopen_directory = f._cleanup.clone();
     drop(f);
     reader.context.lock().unwrap().epoch = "disconnected".into();
     let repo = Arc::new(SqliteRepository::open(&fpath).unwrap());
@@ -2520,25 +2663,52 @@ async fn group_names_without_view_requires_explicit_scope_and_matching_account()
     use http_body_util::BodyExt;
     use tower::ServiceExt;
     let f = Fixture::new();
-    f.reader.auto_sources.lock().unwrap().push(f.database.to_str().unwrap().into());
+    f.reader
+        .auto_sources
+        .lock()
+        .unwrap()
+        .push(f.database.to_str().unwrap().into());
     let issue = |scope: &str| {
-        f.app.issue_token_local("owned test", vec![f.account.clone()], vec![scope.into()], 1).unwrap()
+        f.app
+            .issue_token_local("owned test", vec![f.account.clone()], vec![scope.into()], 1)
+            .unwrap()
     };
     let token = issue("group-names:read");
     let old = issue("contacts:read");
     f.app.enable_api(true);
     let router = werc_http_api::router(f.app.clone());
     let request = |secret: &str, account: &str| {
-        Request::builder().uri(format!("/api/v1/contacts/group-names?account_id={account}"))
-            .header("Authorization", format!("Bearer {secret}")).body(Body::empty()).unwrap()
+        Request::builder()
+            .uri(format!("/api/v1/contacts/group-names?account_id={account}"))
+            .header("Authorization", format!("Bearer {secret}"))
+            .body(Body::empty())
+            .unwrap()
     };
-    for (secret, account) in [(old.secret.as_str(), f.account.as_str()), (token.secret.as_str(), "other")] {
-        assert_eq!(router.clone().oneshot(request(secret, account)).await.unwrap().status(), 403);
+    for (secret, account) in [
+        (old.secret.as_str(), f.account.as_str()),
+        (token.secret.as_str(), "other"),
+    ] {
+        assert_eq!(
+            router
+                .clone()
+                .oneshot(request(secret, account))
+                .await
+                .unwrap()
+                .status(),
+            403
+        );
     }
-    let response = router.oneshot(request(&token.secret, &f.account)).await.unwrap();
+    let response = router
+        .oneshot(request(&token.secret, &f.account))
+        .await
+        .unwrap();
     assert_eq!(response.status(), 200);
-    let body: serde_json::Value = serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
-    assert_eq!(body, serde_json::json!({"account_id": f.account, "data": {"owned@chatroom": "Owned group"}}));
+    let body: serde_json::Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(
+        body,
+        serde_json::json!({"account_id": f.account, "data": {"owned@chatroom": "Owned group"}})
+    );
 }
 
 #[tokio::test]
@@ -2548,28 +2718,55 @@ async fn directory_friends_reads_all_pages_and_excludes_nonfriends() {
     use tower::ServiceExt;
     let f = Fixture::new();
     f.reader.friend_fixture.store(true, Ordering::SeqCst);
-    f.reader.auto_sources.lock().unwrap().push(f.database.to_str().unwrap().into());
+    f.reader
+        .auto_sources
+        .lock()
+        .unwrap()
+        .push(f.database.to_str().unwrap().into());
     let issue = |scope: &str| {
-        f.app.issue_token_local("owned test", vec![f.account.clone()], vec![scope.into()], 1).unwrap()
+        f.app
+            .issue_token_local("owned test", vec![f.account.clone()], vec![scope.into()], 1)
+            .unwrap()
     };
     let token = issue("friends:read");
     let old = issue("contacts:read");
     f.app.enable_api(true);
     let router = werc_http_api::router(f.app.clone());
     let request = |secret: &str, account: &str| {
-        Request::builder().uri(format!("/api/v1/contacts/friends?account_id={account}"))
-            .header("Authorization", format!("Bearer {secret}")).body(Body::empty()).unwrap()
+        Request::builder()
+            .uri(format!("/api/v1/contacts/friends?account_id={account}"))
+            .header("Authorization", format!("Bearer {secret}"))
+            .body(Body::empty())
+            .unwrap()
     };
-    for (secret, account) in [(old.secret.as_str(), f.account.as_str()), (token.secret.as_str(), "other")] {
-        assert_eq!(router.clone().oneshot(request(secret, account)).await.unwrap().status(), 403);
+    for (secret, account) in [
+        (old.secret.as_str(), f.account.as_str()),
+        (token.secret.as_str(), "other"),
+    ] {
+        assert_eq!(
+            router
+                .clone()
+                .oneshot(request(secret, account))
+                .await
+                .unwrap()
+                .status(),
+            403
+        );
     }
-    let response = router.oneshot(request(&token.secret, &f.account)).await.unwrap();
+    let response = router
+        .oneshot(request(&token.secret, &f.account))
+        .await
+        .unwrap();
     assert_eq!(response.status(), 200);
-    let body: serde_json::Value = serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
-    assert_eq!(body, serde_json::json!({"account_id": f.account, "data_mode": "local_friend_directory", "data": [
-        {"username": "owned-contact-1", "nickname": "自有昵称", "remark": "Owned remark"},
-        {"username": "owned-contact-201", "nickname": "自有昵称", "remark": null}
-    ]}));
+    let body: serde_json::Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(
+        body,
+        serde_json::json!({"account_id": f.account, "data_mode": "local_friend_directory", "data": [
+            {"username": "owned-contact-1", "nickname": "自有昵称", "remark": "Owned remark"},
+            {"username": "owned-contact-201", "nickname": "自有昵称", "remark": null}
+        ]})
+    );
 }
 
 #[tokio::test]
@@ -2579,30 +2776,62 @@ async fn categorized_directory_requires_scope_and_preserves_local_categories() {
     use tower::ServiceExt;
     let f = Fixture::new();
     f.reader.friend_fixture.store(true, Ordering::SeqCst);
-    f.reader.auto_sources.lock().unwrap().push(f.database.to_str().unwrap().into());
+    f.reader
+        .auto_sources
+        .lock()
+        .unwrap()
+        .push(f.database.to_str().unwrap().into());
     let issue = |scope: &str| {
-        f.app.issue_token_local("owned test", vec![f.account.clone()], vec![scope.into()], 1).unwrap()
+        f.app
+            .issue_token_local("owned test", vec![f.account.clone()], vec![scope.into()], 1)
+            .unwrap()
     };
     let token = issue("directory:read");
     let old = issue("friends:read");
     f.app.enable_api(true);
     let router = werc_http_api::router(f.app.clone());
     let request = |secret: &str, account: &str| {
-        Request::builder().uri(format!("/api/v1/contacts/directory?account_id={account}"))
-            .header("Authorization", format!("Bearer {secret}")).body(Body::empty()).unwrap()
+        Request::builder()
+            .uri(format!("/api/v1/contacts/directory?account_id={account}"))
+            .header("Authorization", format!("Bearer {secret}"))
+            .body(Body::empty())
+            .unwrap()
     };
-    for (secret, account) in [(old.secret.as_str(), f.account.as_str()), (token.secret.as_str(), "other")] {
-        assert_eq!(router.clone().oneshot(request(secret, account)).await.unwrap().status(), 403);
+    for (secret, account) in [
+        (old.secret.as_str(), f.account.as_str()),
+        (token.secret.as_str(), "other"),
+    ] {
+        assert_eq!(
+            router
+                .clone()
+                .oneshot(request(secret, account))
+                .await
+                .unwrap()
+                .status(),
+            403
+        );
     }
-    let response = router.oneshot(request(&token.secret, &f.account)).await.unwrap();
+    let response = router
+        .oneshot(request(&token.secret, &f.account))
+        .await
+        .unwrap();
     assert_eq!(response.status(), 200);
-    let body: serde_json::Value = serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let body: serde_json::Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(body["data_mode"], "local_categorized_directory");
     let rows = body["data"].as_array().unwrap();
     assert_eq!(rows.len(), 200);
-    for (name, category) in [("owned-contact-201", "friend"), ("owned-contact-2", "deleted"),
-        ("group@chatroom", "group"), ("gh_sample", "service"), ("sample@openim", "enterprise")] {
-        assert_eq!(rows.iter().find(|r| r["username"] == name).unwrap()["category"], category);
+    for (name, category) in [
+        ("owned-contact-201", "friend"),
+        ("owned-contact-2", "deleted"),
+        ("group@chatroom", "group"),
+        ("gh_sample", "service"),
+        ("sample@openim", "enterprise"),
+    ] {
+        assert_eq!(
+            rows.iter().find(|r| r["username"] == name).unwrap()["category"],
+            category
+        );
     }
     assert!(!rows.iter().any(|r| r["username"] == "owned"));
 }
@@ -3931,7 +4160,10 @@ fn group_members_page_is_bound_to_source_group_account_and_cursor_purpose() {
             40
         );
         assert!(!first.complete_server_membership && !first.cross_page_snapshot);
-        assert_eq!(first.cached_pins.as_ref().unwrap()[0].server_id,"18446744073709551615");
+        assert_eq!(
+            first.cached_pins.as_ref().unwrap()[0].server_id,
+            "18446744073709551615"
+        );
         let next = first.next.as_deref().unwrap();
         assert!(!String::from_utf8_lossy(&hex::decode(next).unwrap()).contains("owned@chatroom"));
         let second = f
@@ -4068,7 +4300,7 @@ fn live_emoticon_is_encrypted_and_survives_closed_store_reopen_without_sending_o
     let fpath = f.directory.join("state.sqlite3");
     let account = f.account.clone();
     let reader = f.reader.clone();
-    let _reopen_directory=f._cleanup.clone();
+    let _reopen_directory = f._cleanup.clone();
     drop(f);
     reader.context.lock().unwrap().epoch = "disconnected".into();
     let repo = Arc::new(SqliteRepository::open(&fpath).unwrap());
@@ -4325,7 +4557,7 @@ fn received_emoticon_relation_reopens_deletes_and_never_submits() {
     let directory = f.directory.clone();
     let account = f.account.clone();
     let reader = f.reader.clone();
-    let _reopen_directory=f._cleanup.clone();
+    let _reopen_directory = f._cleanup.clone();
     drop(f);
     let repo = Arc::new(SqliteRepository::open(&directory.join("state.sqlite3")).unwrap());
     let app = Application::new(repo.clone(), reader);
@@ -4556,7 +4788,7 @@ fn wxgf_receive_encrypted_original_and_offline_reopen_derived_preview() {
     let directory = f.directory.clone();
     let account = f.account.clone();
     let reader = f.reader.clone();
-    let _reopen_directory=f._cleanup.clone();
+    let _reopen_directory = f._cleanup.clone();
     drop(f);
     let repo = Arc::new(SqliteRepository::open(&directory.join("state.sqlite3")).unwrap());
     let app = Application::new(repo.clone(), reader);
@@ -4882,7 +5114,7 @@ fn selected_conversation_all_media_encrypt_reopen_and_delete_without_send_or_gap
             let db = f.directory.join("state.sqlite3");
             let account = f.account.clone();
             let reader = f.reader.clone();
-            let _reopen_directory=f._cleanup.clone();
+            let _reopen_directory = f._cleanup.clone();
             drop(f);
             let repo = Arc::new(SqliteRepository::open(&db).unwrap());
             let app = Application::new(repo.clone(), reader);
@@ -6040,7 +6272,7 @@ fn forwarded_image_selected_source_encrypts_reopens_and_deletes() {
         let db = f.directory.join("state.sqlite3");
         let account = f.account.clone();
         let reader = f.reader.clone();
-        let _reopen_directory=f._cleanup.clone();
+        let _reopen_directory = f._cleanup.clone();
         drop(f);
         let repo = Arc::new(SqliteRepository::open(&db).unwrap());
         let app = Application::new(repo.clone(), reader);
@@ -6271,7 +6503,7 @@ fn forwarded_files_select_exact_nested_source_encrypt_reopen_and_delete() {
             let db = f.directory.join("state.sqlite3");
             let account = f.account.clone();
             let reader = f.reader.clone();
-            let _reopen_directory=f._cleanup.clone();
+            let _reopen_directory = f._cleanup.clone();
             drop(f);
             let repo = Arc::new(SqliteRepository::open(&db).unwrap());
             let app = Application::new(repo.clone(), reader);

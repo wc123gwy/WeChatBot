@@ -125,16 +125,27 @@ fn tools() -> Vec<Tool> {
     mention.as_object_mut().unwrap().remove("members");
     mention["server_id"] = json!({"type":"string","description":"原消息完整服务器标识；selection 模式必填，position 模式可选核对"});
     mention["selection"] = selection;
-    mention["position"] = json!({"type":"integer","minimum":1,"description":"同一账号原生来信的 SSE 事件位置"});
+    mention["position"] =
+        json!({"type":"integer","minimum":1,"description":"同一账号原生来信的 SSE 事件位置"});
     let mut quote = object(mention, &["username", "text", "idempotency_key"]);
     quote["oneOf"] = json!([
         {"required":["position"],"not":{"required":["selection"]}},
         {"required":["selection","server_id"],"not":{"required":["position"]}}
     ]);
     items.push(Tool {
-        name: "send_quote", description: "原生引用普通文字：使用实时来信 position 或会话视图 selection 精确定位",
-        scopes: &["messages:send", "messages:read", "operations:create", "messages:execute"], write: true,
-        schema: object(json!({"account_id":{"type":"string"},"message":quote}), &["account_id","message"]),
+        name: "send_quote",
+        description: "原生引用普通文字：使用实时来信 position 或会话视图 selection 精确定位",
+        scopes: &[
+            "messages:send",
+            "messages:read",
+            "operations:create",
+            "messages:execute",
+        ],
+        write: true,
+        schema: object(
+            json!({"account_id":{"type":"string"},"message":quote}),
+            &["account_id", "message"],
+        ),
     });
     for (name, scope, text) in [
         ("send_text", "messages:send", true),
@@ -194,15 +205,66 @@ fn tools() -> Vec<Tool> {
     for (name, write) in [("api_read", false), ("api_call", true)] {
         items.push(Tool{name,write,scopes:&[],description:if write {"调用完整本机HTTP能力。先用api_read读取/api/v1/openapi.json获取参数与媒体上传格式；每个接口仍独立校验账号和权限。multipart等原始请求使用body_hex和content_type；不要在URL中放令牌。不会自动重试外发。"} else {"访问只读HTTP能力，包括在线聊天、搜索、联系人、群成员、朋友圈、媒体和归档。GET或列明的只读POST；不可执行发送、删除或上传。先GET /api/v1/openapi.json查看接口。"},schema:object(json!({"method":{"type":"string","enum":if write {vec!["GET","POST","DELETE"]}else{vec!["GET","POST"]}},"path":{"type":"string","description":"以/api/v1/开头的路径，可含查询参数；不支持无限SSE流"},"body":{"type":"object"},"body_hex":{"type":"string"},"content_type":{"type":"string"},"idempotency_key":{"type":"string","minLength":16,"maxLength":128}}),&["method","path"])});
     }
-    let target = object(json!({"key":{"type":"string","enum":["new_message_sound","call_sound","auto_download"]},"value":{"type":"boolean"},"expected_value":{"type":"boolean"}}), &["key","value"]);
-    for (name,description,write,properties,required) in [
-        ("wechat_settings_capabilities","当前精确构建已验证的后台原生设置；不采用前台操作",false,json!({"account_id":{"type":"string"}}),vec!["account_id"]),
-        ("wechat_settings_read","从微信原生设置来源读取当前值",false,json!({"account_id":{"type":"string"}}),vec!["account_id"]),
-        ("wechat_settings_plan","预览一个设置目标的差异；不修改微信",false,json!({"account_id":{"type":"string"},"target":target.clone()}),vec!["account_id","target"]),
-        ("wechat_settings_apply","后台原生设置并复读；unknown 先读取，不重新提交；幂等键持久保存",true,json!({"account_id":{"type":"string"},"target":target,"idempotency_key":{"type":"string","minLength":16,"maxLength":128}}),vec!["account_id","target","idempotency_key"]),
-        ("wechat_settings_changes","分页查看本账号设置变更记录",false,json!({"account_id":{"type":"string"},"before":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":100,"default":20}}),vec!["account_id"]),
-        ("wechat_settings_restore","恢复已验证记录的原值；当前值或连接变化则拒绝覆盖",true,json!({"account_id":{"type":"string"},"id":{"type":"string"},"idempotency_key":{"type":"string","minLength":16,"maxLength":128}}),vec!["account_id","id","idempotency_key"]),
-    ] { items.push(Tool{name,description,write,scopes:if write {&["wechat:settings:write"]}else{&["wechat:settings:read"]},schema:object(properties,&required)}); }
+    let target = object(
+        json!({"key":{"type":"string","enum":["new_message_sound","call_sound","auto_download"]},"value":{"type":"boolean"},"expected_value":{"type":"boolean"}}),
+        &["key", "value"],
+    );
+    for (name, description, write, properties, required) in [
+        (
+            "wechat_settings_capabilities",
+            "当前精确构建已验证的后台原生设置；不采用前台操作",
+            false,
+            json!({"account_id":{"type":"string"}}),
+            vec!["account_id"],
+        ),
+        (
+            "wechat_settings_read",
+            "从微信原生设置来源读取当前值",
+            false,
+            json!({"account_id":{"type":"string"}}),
+            vec!["account_id"],
+        ),
+        (
+            "wechat_settings_plan",
+            "预览一个设置目标的差异；不修改微信",
+            false,
+            json!({"account_id":{"type":"string"},"target":target.clone()}),
+            vec!["account_id", "target"],
+        ),
+        (
+            "wechat_settings_apply",
+            "后台原生设置并复读；unknown 先读取，不重新提交；幂等键持久保存",
+            true,
+            json!({"account_id":{"type":"string"},"target":target,"idempotency_key":{"type":"string","minLength":16,"maxLength":128}}),
+            vec!["account_id", "target", "idempotency_key"],
+        ),
+        (
+            "wechat_settings_changes",
+            "分页查看本账号设置变更记录",
+            false,
+            json!({"account_id":{"type":"string"},"before":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":100,"default":20}}),
+            vec!["account_id"],
+        ),
+        (
+            "wechat_settings_restore",
+            "恢复已验证记录的原值；当前值或连接变化则拒绝覆盖",
+            true,
+            json!({"account_id":{"type":"string"},"id":{"type":"string"},"idempotency_key":{"type":"string","minLength":16,"maxLength":128}}),
+            vec!["account_id", "id", "idempotency_key"],
+        ),
+    ] {
+        items.push(Tool {
+            name,
+            description,
+            write,
+            scopes: if write {
+                &["wechat:settings:write"]
+            } else {
+                &["wechat:settings:read"]
+            },
+            schema: object(properties, &required),
+        });
+    }
     items
 }
 fn allowed(tool: &Tool, p: &Principal, read_only: bool) -> bool {
@@ -438,7 +500,10 @@ async fn api_call(
     );
     let read_post = read_post
         || input.body.as_ref().is_some_and(|body| match route {
-            "/messages/preservation" => matches!(body.get("action").and_then(|v|v.as_str()), Some("status"|"list")),
+            "/messages/preservation" => matches!(
+                body.get("action").and_then(|v| v.as_str()),
+                Some("status" | "list")
+            ),
             "/messages/recovery" => matches!(
                 body.get("action").and_then(|v| v.as_str()),
                 Some(
@@ -455,8 +520,14 @@ async fn api_call(
                         | "transcript_progress"
                 )
             ),
-            "/articles" => matches!(body.pointer("/operation/action").and_then(|v|v.as_str()),Some("list"|"get"|"capture_links"|"history"|"images"|"image")),
-            "/articles/jobs" => matches!(body.pointer("/operation/action").and_then(|v|v.as_str()),Some("plans"|"runs"|"get_run")),
+            "/articles" => matches!(
+                body.pointer("/operation/action").and_then(|v| v.as_str()),
+                Some("list" | "get" | "capture_links" | "history" | "images" | "image")
+            ),
+            "/articles/jobs" => matches!(
+                body.pointer("/operation/action").and_then(|v| v.as_str()),
+                Some("plans" | "runs" | "get_run")
+            ),
             "/library/records" => body.get("action").and_then(|v| v.as_str()) == Some("list"),
             _ => false,
         });
@@ -575,15 +646,41 @@ struct MessageInput<T> {
 fn call_tool(app: &Application, p: &Principal, name: &str, args: Value) -> Result<Value, AppError> {
     match name {
         "wechat_settings_capabilities" | "wechat_settings_read" => {
-            let q:wechat_settings::AccountInput=decode(args)?;
-            if name=="wechat_settings_read" {Ok(json!({"data":app.wechat_settings_read(p,&q.account_id)?}))}else{Ok(json!({"data":app.wechat_settings_capabilities(p,&q.account_id)?}))}
+            let q: wechat_settings::AccountInput = decode(args)?;
+            if name == "wechat_settings_read" {
+                Ok(json!({"data":app.wechat_settings_read(p,&q.account_id)?}))
+            } else {
+                Ok(json!({"data":app.wechat_settings_capabilities(p,&q.account_id)?}))
+            }
         }
-        "wechat_settings_plan" => {let q:wechat_settings::TargetInput=decode(args)?;Ok(json!({"data":app.wechat_settings_plan(p,&q.account_id,&q.target)?}))}
-        "wechat_settings_apply" => {let q:wechat_settings::ApplyInput=decode(args)?;Ok(json!({"data":app.wechat_settings_apply(p,&q.account_id,&q.target,&q.idempotency_key)?}))}
-        "wechat_settings_changes" => {let q:wechat_settings::ChangesInput=decode(args)?;Ok(json!({"data":wechat_settings::changes_value(app.wechat_settings_changes(p,&q.account_id,q.before,q.limit)?)}))}
+        "wechat_settings_plan" => {
+            let q: wechat_settings::TargetInput = decode(args)?;
+            Ok(json!({"data":app.wechat_settings_plan(p,&q.account_id,&q.target)?}))
+        }
+        "wechat_settings_apply" => {
+            let q: wechat_settings::ApplyInput = decode(args)?;
+            Ok(
+                json!({"data":app.wechat_settings_apply(p,&q.account_id,&q.target,&q.idempotency_key)?}),
+            )
+        }
+        "wechat_settings_changes" => {
+            let q: wechat_settings::ChangesInput = decode(args)?;
+            Ok(
+                json!({"data":wechat_settings::changes_value(app.wechat_settings_changes(p,&q.account_id,q.before,q.limit)?)}),
+            )
+        }
         "wechat_settings_restore" => {
-            #[derive(Deserialize)] #[serde(deny_unknown_fields)] struct Restore {account_id:String,id:String,idempotency_key:String}
-            let q:Restore=decode(args)?;Ok(json!({"data":app.wechat_settings_restore(p,&q.account_id,&q.id,&q.idempotency_key)?}))
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Restore {
+                account_id: String,
+                id: String,
+                idempotency_key: String,
+            }
+            let q: Restore = decode(args)?;
+            Ok(
+                json!({"data":app.wechat_settings_restore(p,&q.account_id,&q.id,&q.idempotency_key)?}),
+            )
         }
         "list_accounts" => {
             let _: Empty = decode(args)?;

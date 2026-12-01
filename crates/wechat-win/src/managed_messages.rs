@@ -119,8 +119,14 @@ impl ManagedWindowsWechatProvider {
     ) -> AppResult<(u32, u32)> {
         self.with(|p| p.probe_moment(text, images, visibility))
     }
-    pub fn probe_video_moment(&self, text: &str, cover: MomentImage<'_>, video: &VideoSendAsset,
-        bytes: &[u8], visibility: MomentVisibility) -> AppResult<(u32, u32)> {
+    pub fn probe_video_moment(
+        &self,
+        text: &str,
+        cover: MomentImage<'_>,
+        video: &VideoSendAsset,
+        bytes: &[u8],
+        visibility: MomentVisibility,
+    ) -> AppResult<(u32, u32)> {
         self.with(|p| p.probe_video_moment(text, cover, video, bytes, visibility))
     }
     pub fn probe_moment_action(&self, sns_id: &str) -> AppResult<(u32, u32)> {
@@ -259,26 +265,76 @@ impl ManagedWindowsWechatProvider {
     }
 }
 impl CapabilityProvider for ManagedWindowsWechatProvider {
-    fn wechat_settings_read(&self,a:&str)->AppResult<werc_domain::wechat_settings::SettingsSnapshot>{self.with(|p|p.settings_read(a))}
-    fn wechat_settings_apply(&self,a:&str,t:&werc_domain::wechat_settings::SettingTarget,e:&str)->AppResult<werc_domain::wechat_settings::SettingResult>{self.with(|p|p.settings_apply(a,t,e))}
+    fn wechat_settings_read(
+        &self,
+        a: &str,
+    ) -> AppResult<werc_domain::wechat_settings::SettingsSnapshot> {
+        self.with(|p| p.settings_read(a))
+    }
+    fn wechat_settings_apply(
+        &self,
+        a: &str,
+        t: &werc_domain::wechat_settings::SettingTarget,
+        e: &str,
+    ) -> AppResult<werc_domain::wechat_settings::SettingResult> {
+        self.with(|p| p.settings_apply(a, t, e))
+    }
     fn disconnect_account(&self, account: &str) -> AppResult<()> {
         let _lifecycle = self.lifecycle.lock().map_err(|_| AppError::internal())?;
-        let matches = self.session.read().map_err(|_| AppError::internal())?
-            .account.as_deref() == Some(account);
-        if matches { self.disconnect_session(None)?; }
+        let matches = self
+            .session
+            .read()
+            .map_err(|_| AppError::internal())?
+            .account
+            .as_deref()
+            == Some(account);
+        if matches {
+            self.disconnect_session(None)?;
+        }
         Ok(())
     }
-    fn decode_image_cache(&self,sample:&[u8],key:&ImageCacheKey,cancel:&std::sync::atomic::AtomicBool)->AppResult<zeroize::Zeroizing<Vec<u8>>>{crate::image_cache::decode(sample,key,cancel)}
-    fn recover_image_cache_key(&self,account:&str,sample:&[u8],cancel:&std::sync::atomic::AtomicBool)->AppResult<ImageCacheKey>{
-        let session=self.session.read().map_err(|_|AppError::internal())?;
-        let provider=session.provider.as_ref().ok_or_else(||AppError::new("NATIVE_NOT_CONNECTED","请先连接当前微信"))?;
-        provider.require_open()?;let context=provider.resolve_send_context(account,"filehelper")?;
-        let pid=session.pid.ok_or_else(AppError::internal)?;
-        let installations=crate::discovery::discover()?.installations;
-        let choices=installations.iter().filter(|i|i.process_ids.contains(&pid)&&i.sha256==context.installation_sha256).collect::<Vec<_>>();
-        if choices.len()!=1{return Err(AppError::new("NATIVE_CONTEXT_CHANGED","微信进程身份已变化"));}
-        let key=crate::key_acquisition::acquire_image(choices[0],pid,sample,cancel)?;
-        provider.require_open()?;if provider.resolve_send_context(account,"filehelper")?!=context{return Err(AppError::new("CONNECTION_CHANGED","取钥期间微信身份已变化"));}Ok(key)
+    fn decode_image_cache(
+        &self,
+        sample: &[u8],
+        key: &ImageCacheKey,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> AppResult<zeroize::Zeroizing<Vec<u8>>> {
+        crate::image_cache::decode(sample, key, cancel)
+    }
+    fn recover_image_cache_key(
+        &self,
+        account: &str,
+        sample: &[u8],
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> AppResult<ImageCacheKey> {
+        let session = self.session.read().map_err(|_| AppError::internal())?;
+        let provider = session
+            .provider
+            .as_ref()
+            .ok_or_else(|| AppError::new("NATIVE_NOT_CONNECTED", "请先连接当前微信"))?;
+        provider.require_open()?;
+        let context = provider.resolve_send_context(account, "filehelper")?;
+        let pid = session.pid.ok_or_else(AppError::internal)?;
+        let installations = crate::discovery::discover()?.installations;
+        let choices = installations
+            .iter()
+            .filter(|i| i.process_ids.contains(&pid) && i.sha256 == context.installation_sha256)
+            .collect::<Vec<_>>();
+        if choices.len() != 1 {
+            return Err(AppError::new(
+                "NATIVE_CONTEXT_CHANGED",
+                "微信进程身份已变化",
+            ));
+        }
+        let key = crate::key_acquisition::acquire_image(choices[0], pid, sample, cancel)?;
+        provider.require_open()?;
+        if provider.resolve_send_context(account, "filehelper")? != context {
+            return Err(AppError::new(
+                "CONNECTION_CHANGED",
+                "取钥期间微信身份已变化",
+            ));
+        }
+        Ok(key)
     }
     fn download_favorite_media(
         &self,
@@ -449,16 +505,47 @@ impl CapabilityProvider for ManagedWindowsWechatProvider {
     ) -> AppResult<werc_domain::moments::MomentMediaBytes> {
         self.moment_media(account, database, fingerprint, selection, cancel)
     }
-    fn article_history(&self, account:&str, publisher:&str, cursor:Option<&str>, cancel:&std::sync::atomic::AtomicBool)
-        ->AppResult<werc_domain::article_history::ArticleHistoryPage> {
-        self.with(|p|p.article_history(account,publisher,cursor,cancel))
+    fn article_history(
+        &self,
+        account: &str,
+        publisher: &str,
+        cursor: Option<&str>,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> AppResult<werc_domain::article_history::ArticleHistoryPage> {
+        self.with(|p| p.article_history(account, publisher, cursor, cancel))
     }
-    fn fetch_article_image(&self,_account:&str,url:&str,cancel:&std::sync::atomic::AtomicBool)->AppResult<werc_domain::articles::ArticleImageBytes>{crate::articles::fetch_image(url,cancel)}
-    fn fetch_contact_avatar(&self,_account:&str,url:&str,cancel:&std::sync::atomic::AtomicBool)->AppResult<zeroize::Zeroizing<Vec<u8>>>{crate::articles::fetch_avatar(url,cancel)}
-    fn fetch_article(&self,account:&str,url:&str,cancel:&std::sync::atomic::AtomicBool)->AppResult<werc_domain::articles::Article>{
-        match crate::articles::fetch_public(url,cancel) {
-            Err(e) if matches!(e.code.as_str(),"ARTICLE_LOGIN_REQUIRED"|"ARTICLE_CONTENT_UNAVAILABLE") => self.with(|p|p.article_body(account,url,cancel)),
-            result=>result,
+    fn fetch_article_image(
+        &self,
+        _account: &str,
+        url: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> AppResult<werc_domain::articles::ArticleImageBytes> {
+        crate::articles::fetch_image(url, cancel)
+    }
+    fn fetch_contact_avatar(
+        &self,
+        _account: &str,
+        url: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> AppResult<zeroize::Zeroizing<Vec<u8>>> {
+        crate::articles::fetch_avatar(url, cancel)
+    }
+    fn fetch_article(
+        &self,
+        account: &str,
+        url: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> AppResult<werc_domain::articles::Article> {
+        match crate::articles::fetch_public(url, cancel) {
+            Err(e)
+                if matches!(
+                    e.code.as_str(),
+                    "ARTICLE_LOGIN_REQUIRED" | "ARTICLE_CONTENT_UNAVAILABLE"
+                ) =>
+            {
+                self.with(|p| p.article_body(account, url, cancel))
+            }
+            result => result,
         }
     }
     fn read_live_moments(
@@ -791,27 +878,47 @@ impl CapabilityProvider for ManagedWindowsWechatProvider {
     fn capabilities(&self) -> Vec<werc_domain::capability::Capability> {
         use werc_domain::capability::{Availability, Evidence};
         let mut c = WindowsWechatProvider.capabilities();
-        let profile = self.session.read().ok().and_then(|s|if s.ready {s.provider.as_ref().map(|p|p.native_profile())}else{None});
+        let profile = self.session.read().ok().and_then(|s| {
+            if s.ready {
+                s.provider.as_ref().map(|p| p.native_profile())
+            } else {
+                None
+            }
+        });
         let connected = profile.is_some();
         let codec_available = crate::voice_codec::available();
         for item in &mut c {
             if item.id == "messages.read" {
                 item.evidence = Evidence::Implemented;
-                item.availability = if connected && self.live_reader.is_some() { Availability::Ready } else { Availability::NeedsSetup };
+                item.availability = if connected && self.live_reader.is_some() {
+                    Availability::Ready
+                } else {
+                    Availability::NeedsSetup
+                };
                 item.execution_mode = Some("local_read_only".into());
                 item.requires_user_action = !connected;
                 item.reason = "连接后按需读取已认证的本机微信消息来源，支持会话、搜索和上下文；多个分片分别读取，来源失效时重新打开。".into();
             }
             if item.id == "messages.send_media" {
                 item.evidence = Evidence::Implemented;
-                item.availability = if !connected {Availability::NeedsSetup} else if codec_available {Availability::Ready} else {Availability::Degraded};
+                item.availability = if !connected {
+                    Availability::NeedsSetup
+                } else if codec_available {
+                    Availability::Ready
+                } else {
+                    Availability::Degraded
+                };
                 item.execution_mode = Some("native".into());
                 item.requires_user_action = !connected;
                 item.reason = "原生图片、语音、文件、视频和表情共用持久发送队列；具体格式和组件条件见各媒体能力。桌面预览批准，授权Bot可直接提交；未知结果只回查。".into();
             }
             if item.id == "media.read" {
                 item.evidence = Evidence::Implemented;
-                item.availability = if connected && self.live_reader.is_some() {Availability::Degraded} else {Availability::NeedsSetup};
+                item.availability = if connected && self.live_reader.is_some() {
+                    Availability::Degraded
+                } else {
+                    Availability::NeedsSetup
+                };
                 item.execution_mode = Some("local_read_only".into());
                 item.requires_user_action = !connected;
                 item.reason = "按账号读取已接收消息、当前来源和已保存资料中的图片、语音、视频、表情与文件；可下载、加密保留和离线回读。具体资源缺失会逐项报告。".into();
@@ -929,14 +1036,15 @@ impl CapabilityProvider for ManagedWindowsWechatProvider {
                 .into();
             }
         }
-        if let Some(profile)=profile {
+        if let Some(profile) = profile {
             for capability in profile.capabilities() {
-                if let Some(existing)=c.iter_mut().find(|c|c.id==capability.id) {
-                    existing.availability=capability.availability;
-                    existing.reason=capability.reason;
-                } else { c.push(capability); }
+                if let Some(existing) = c.iter_mut().find(|c| c.id == capability.id) {
+                    existing.availability = capability.availability;
+                    existing.reason = capability.reason;
+                } else {
+                    c.push(capability);
+                }
             }
-
         }
         c
     }
@@ -995,7 +1103,11 @@ impl CapabilityProvider for ManagedWindowsWechatProvider {
     ) -> AppResult<SendReceipt> {
         self.with(|p| p.reconcile_moment_action(q, r))
     }
-    fn submit_video_moment(&self, s: MomentVideoSubmission<'_>, visibility: MomentVisibility) -> AppResult<SendReceipt> {
+    fn submit_video_moment(
+        &self,
+        s: MomentVideoSubmission<'_>,
+        visibility: MomentVisibility,
+    ) -> AppResult<SendReceipt> {
         self.with(|p| p.submit_video_moment(s, visibility))
     }
     fn submit_moment(
@@ -1058,10 +1170,18 @@ impl CapabilityProvider for ManagedWindowsWechatProvider {
         WindowsWechatProvider.database_salt(p)
     }
     fn acquire_database_key_controlled(
-        &self, installation: &ClientInstallation, process_id: u32, database: &str,
+        &self,
+        installation: &ClientInstallation,
+        process_id: u32,
+        database: &str,
         control: &werc_application::ports::KeyScanControl<'_>,
     ) -> AppResult<AcquiredDatabaseKey> {
-        WindowsWechatProvider.acquire_database_key_controlled(installation, process_id, database, control)
+        WindowsWechatProvider.acquire_database_key_controlled(
+            installation,
+            process_id,
+            database,
+            control,
+        )
     }
     fn read_database(&self, r: &HistoryReadRequest) -> AppResult<HistoryBundle> {
         WindowsWechatProvider.read_database(r)

@@ -1,6 +1,6 @@
 mod emoticon;
-mod windows;
 mod image;
+mod windows;
 #[cfg(windows)]
 pub(crate) use windows::acquire_image;
 
@@ -45,7 +45,9 @@ impl<M: Memory> Memory for ControlledMemory<'_, '_, M> {
         self.control.check()?;
         let result = self.memory.read(address, size)?;
         self.control.check()?;
-        self.bytes = self.bytes.saturating_add(result.as_ref().map_or(0, |b| b.len() as u64));
+        self.bytes = self
+            .bytes
+            .saturating_add(result.as_ref().map_or(0, |b| b.len() as u64));
         (self.control.progress)(self.bytes);
         Ok(result)
     }
@@ -247,7 +249,9 @@ pub fn acquire(
     windows::acquire(installation, pid, database)
 }
 pub fn acquire_controlled(
-    installation: &werc_domain::connection::ClientInstallation, pid: u32, database: &str,
+    installation: &werc_domain::connection::ClientInstallation,
+    pid: u32,
+    database: &str,
     control: &werc_application::ports::KeyScanControl<'_>,
 ) -> AppResult<werc_domain::connection::AcquiredDatabaseKey> {
     windows::acquire_controlled(installation, pid, database, control)
@@ -263,17 +267,42 @@ mod tests {
     use sha2::Sha512;
     #[test]
     fn controlled_scan_reports_only_byte_counts_and_stops_before_next_read() {
-        use std::sync::{Mutex, atomic::{AtomicBool, Ordering}};
+        use std::sync::{
+            Mutex,
+            atomic::{AtomicBool, Ordering},
+        };
         let cancel = AtomicBool::new(false);
         let updates = Mutex::new(Vec::new());
-        let progress = |bytes| { updates.lock().unwrap().push(bytes); cancel.store(true, Ordering::SeqCst); };
-        let control = werc_application::ports::KeyScanControl { cancel: &cancel, deadline: Instant::now()+Duration::from_secs(1), progress: &progress };
+        let progress = |bytes| {
+            updates.lock().unwrap().push(bytes);
+            cancel.store(true, Ordering::SeqCst);
+        };
+        let control = werc_application::ports::KeyScanControl {
+            cancel: &cancel,
+            deadline: Instant::now() + Duration::from_secs(1),
+            progress: &progress,
+        };
         let mut source = Synthetic(vec![0; CHUNK * 2]);
-        let mut memory = ControlledMemory { memory: &mut source, control: &control, bytes: 0 };
-        let result = scan(&mut memory, &[Region { base: 0x10000, size: CHUNK * 2 }], &page());
+        let mut memory = ControlledMemory {
+            memory: &mut source,
+            control: &control,
+            bytes: 0,
+        };
+        let result = scan(
+            &mut memory,
+            &[Region {
+                base: 0x10000,
+                size: CHUNK * 2,
+            }],
+            &page(),
+        );
         assert_eq!(result.unwrap_err().code, "QUERY_CANCELED");
         assert_eq!(*updates.lock().unwrap(), vec![CHUNK as u64]);
-        let expired = werc_application::ports::KeyScanControl { cancel: &AtomicBool::new(false), deadline: Instant::now(), progress: &|_| {} };
+        let expired = werc_application::ports::KeyScanControl {
+            cancel: &AtomicBool::new(false),
+            deadline: Instant::now(),
+            progress: &|_| {},
+        };
         assert_eq!(expired.check().unwrap_err().code, "KEY_SCAN_LIMIT");
     }
     #[test]

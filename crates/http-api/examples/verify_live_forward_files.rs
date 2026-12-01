@@ -231,8 +231,7 @@ fn run(
                     for card in cards {
                         if let werc_domain::message_card::DisplayContent::Card(
                             werc_domain::message_card::MessageCard::Forward { entries, .. },
-                        ) =
-                            &card.content
+                        ) = &card.content
                         {
                             eprintln!(
                                 "Forward card entries={} available_files={} nested_files={}",

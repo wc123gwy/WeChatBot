@@ -9,7 +9,10 @@ pub(super) async fn choose_local_file(
     let (title, filter) = match kind.as_str() {
         "model" => ("选择本地GGML模型", "GGML模型\0*.bin\0\0"),
         "backup" => ("选择WeRC资料备份", "WeRC备份\0*.werc\0\0"),
-        "image_sample" => ("选择微信加密图片样本", "微信图片缓存\0*.dat\0所有文件\0*.*\0\0"),
+        "image_sample" => (
+            "选择微信加密图片样本",
+            "微信图片缓存\0*.dat\0所有文件\0*.*\0\0",
+        ),
         _ => return Err(AppError::new("INVALID_ARGUMENT", "文件类型无效")),
     };
     #[cfg(windows)]
@@ -93,7 +96,14 @@ pub(super) async fn choose_media_save_path(
     {
         return Err(AppError::new("INVALID_ARGUMENT", "媒体文件扩展名无效"));
     }
-    choose_export_path(handle, window, extension, suggested_name, allow_existing.unwrap_or(false)).await
+    choose_export_path(
+        handle,
+        window,
+        extension,
+        suggested_name,
+        allow_existing.unwrap_or(false),
+    )
+    .await
 }
 async fn choose_export_path(
     handle: tauri::AppHandle,
@@ -181,7 +191,13 @@ async fn choose_export_path(
     }
     #[cfg(not(windows))]
     {
-        let _ = (window, file_extension, suggested_name, downloads, allow_existing);
+        let _ = (
+            window,
+            file_extension,
+            suggested_name,
+            downloads,
+            allow_existing,
+        );
         Err(AppError::new(
             "UNSUPPORTED_PLATFORM",
             "当前平台未提供保存对话框，请填写文件名",

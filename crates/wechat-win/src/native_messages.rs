@@ -1,6 +1,7 @@
 //! Exact-build native provider with prepared recipients. The historical type name
 //! is retained for source compatibility. Explicit construction only;
 //! the normal desktop provider is not silently enabled by a DLL's presence.
+use crate::native_profiles::{NativeFeature, NativeProfile};
 use sha2::{Digest, Sha256};
 use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle, process::CommandExt};
 use std::{
@@ -21,14 +22,13 @@ use windows_sys::Win32::{
     System::JobObjects::*,
 };
 use zeroize::Zeroizing;
-use crate::native_profiles::{NativeFeature, NativeProfile};
 
-#[path = "native_recipients.rs"]
-mod recipients;
 #[path = "native_articles.rs"]
 mod native_articles;
 #[path = "native_settings.rs"]
 mod native_settings;
+#[path = "native_recipients.rs"]
+mod recipients;
 
 #[path = "native_long_text.rs"]
 mod long_text;
@@ -302,11 +302,17 @@ impl Transport {
             return Err(error("NATIVE_PROTOCOL_INVALID"));
         }
         if result.u32(12) != 0 {
-            if matches!(request.u32(8),70|71) && result.u32(12)==50 {
-                return Err(AppError::new("WECHAT_SETTINGS_UNAVAILABLE","此精确构建没有已验证的后台原生设置能力"));
+            if matches!(request.u32(8), 70 | 71) && result.u32(12) == 50 {
+                return Err(AppError::new(
+                    "WECHAT_SETTINGS_UNAVAILABLE",
+                    "此精确构建没有已验证的后台原生设置能力",
+                ));
             }
             if matches!(request.u32(8), 1 | 2) && result.u32(12) == 1245 {
-                return Err(AppError::new("NATIVE_LOGIN_REQUIRED", "请先在微信登录同一账号"));
+                return Err(AppError::new(
+                    "NATIVE_LOGIN_REQUIRED",
+                    "请先在微信登录同一账号",
+                ));
             }
             if request.u32(8) == 1 {
                 let detail = match result.u32(12) {
@@ -392,7 +398,9 @@ pub struct NativeFileHelperProvider {
     recipients: Mutex<Vec<recipients::RecipientLease>>,
 }
 impl NativeFileHelperProvider {
-    pub(crate) fn native_profile(&self) -> &'static NativeProfile { self.profile }
+    pub(crate) fn native_profile(&self) -> &'static NativeProfile {
+        self.profile
+    }
     fn require_feature(&self, feature: NativeFeature) -> AppResult<()> {
         self.profile.require(feature)
     }
@@ -1335,10 +1343,37 @@ fn process_identity(pid: u32) -> AppResult<(String, u64)> {
     }
 }
 impl CapabilityProvider for NativeFileHelperProvider {
-    fn wechat_settings_read(&self,a:&str)->AppResult<werc_domain::wechat_settings::SettingsSnapshot>{self.settings_read(a)}
-    fn wechat_settings_apply(&self,a:&str,t:&werc_domain::wechat_settings::SettingTarget,e:&str)->AppResult<werc_domain::wechat_settings::SettingResult>{self.settings_apply(a,t,e)}
-    fn article_history(&self,account:&str,publisher:&str,cursor:Option<&str>,cancel:&std::sync::atomic::AtomicBool)->AppResult<werc_domain::article_history::ArticleHistoryPage>{NativeFileHelperProvider::article_history(self,account,publisher,cursor,cancel)}
-    fn fetch_article(&self,account:&str,url:&str,cancel:&std::sync::atomic::AtomicBool)->AppResult<werc_domain::articles::Article>{self.article_body(account,url,cancel)}
+    fn wechat_settings_read(
+        &self,
+        a: &str,
+    ) -> AppResult<werc_domain::wechat_settings::SettingsSnapshot> {
+        self.settings_read(a)
+    }
+    fn wechat_settings_apply(
+        &self,
+        a: &str,
+        t: &werc_domain::wechat_settings::SettingTarget,
+        e: &str,
+    ) -> AppResult<werc_domain::wechat_settings::SettingResult> {
+        self.settings_apply(a, t, e)
+    }
+    fn article_history(
+        &self,
+        account: &str,
+        publisher: &str,
+        cursor: Option<&str>,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> AppResult<werc_domain::article_history::ArticleHistoryPage> {
+        NativeFileHelperProvider::article_history(self, account, publisher, cursor, cancel)
+    }
+    fn fetch_article(
+        &self,
+        account: &str,
+        url: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> AppResult<werc_domain::articles::Article> {
+        self.article_body(account, url, cancel)
+    }
 
     fn download_favorite_media(
         &self,
@@ -1493,7 +1528,11 @@ impl CapabilityProvider for NativeFileHelperProvider {
             }
         }
         for capability in self.profile.capabilities() {
-            if let Some(existing)=capabilities.iter_mut().find(|c|c.id==capability.id) {*existing=capability;} else {capabilities.push(capability);}
+            if let Some(existing) = capabilities.iter_mut().find(|c| c.id == capability.id) {
+                *existing = capability;
+            } else {
+                capabilities.push(capability);
+            }
         }
         capabilities
     }
@@ -1519,7 +1558,9 @@ impl CapabilityProvider for NativeFileHelperProvider {
         action: &MomentAction,
     ) -> AppResult<SendReceipt> {
         self.require_feature(NativeFeature::MomentsActions)?;
-        if matches!(action.action, MomentActionKind::Reply) { self.require_feature(NativeFeature::MomentsReply)?; }
+        if matches!(action.action, MomentActionKind::Reply) {
+            self.require_feature(NativeFeature::MomentsReply)?;
+        }
         self.dispatch_moment_action(s, action)
     }
     fn reconcile_moment_action(
@@ -1529,7 +1570,11 @@ impl CapabilityProvider for NativeFileHelperProvider {
     ) -> AppResult<SendReceipt> {
         self.query_moment_action(q)
     }
-    fn submit_video_moment(&self, s: MomentVideoSubmission<'_>, visibility: MomentVisibility) -> AppResult<SendReceipt> {
+    fn submit_video_moment(
+        &self,
+        s: MomentVideoSubmission<'_>,
+        visibility: MomentVisibility,
+    ) -> AppResult<SendReceipt> {
         self.require_feature(NativeFeature::MomentsPublish)?;
         self.publish_video_moment(s, visibility)
     }

@@ -54,7 +54,7 @@ impl Preservation {
 }
 #[derive(Serialize, Deserialize)]
 pub struct PreservedMoment {
-    #[serde(default,skip_serializing_if="Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login: Option<String>,
     pub first_observed: i64,
     pub last_changed: i64,

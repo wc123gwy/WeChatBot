@@ -9,12 +9,19 @@ use std::{
 };
 use werc_domain::AppResult;
 const RUNTIME_FILES: &[&str] = &[
-    "sherpa-onnx-offline.exe", "onnxruntime.dll", "onnxruntime_providers_shared.dll",
-    "onnxruntime_providers_cuda.dll", "cudnn64_9.dll", "cudart64_12.dll",
-    "cublas64_12.dll", "cublasLt64_12.dll",
+    "sherpa-onnx-offline.exe",
+    "onnxruntime.dll",
+    "onnxruntime_providers_shared.dll",
+    "onnxruntime_providers_cuda.dll",
+    "cudnn64_9.dll",
+    "cudart64_12.dll",
+    "cublas64_12.dll",
+    "cublasLt64_12.dll",
 ];
 fn runtime_ready(directory: &Path) -> bool {
-    RUNTIME_FILES.iter().all(|name| directory.join(name).is_file())
+    RUNTIME_FILES
+        .iter()
+        .all(|name| directory.join(name).is_file())
 }
 #[derive(Clone, Deserialize)]
 struct Package {
@@ -50,8 +57,7 @@ pub(super) fn detect() -> AppResult<Detection> {
     let devices = werc_wechat_win::cuda_devices::detect(&registry.minimum_windows_driver)?;
     let available = supported_platform && devices.iter().any(|device| device.compatible);
     let runtime = werc_wechat_win::sherpa_asr::import_runtime_directory("runtime-cuda")?;
-    let installed = runtime.join("werc-cuda-install.json").is_file()
-        && runtime_ready(&runtime);
+    let installed = runtime.join("werc-cuda-install.json").is_file() && runtime_ready(&runtime);
     Ok(Detection {
         available,
         reason: if !supported_platform {
@@ -61,7 +67,10 @@ pub(super) fn detect() -> AppResult<Detection> {
         } else if devices.is_empty() {
             "未检测到可用的 NVIDIA CUDA 设备；AMD、Intel 和无独显电脑可继续使用 CPU".into()
         } else {
-            format!("当前设备不满足此下载方案，需要 NVIDIA 驱动 {} 或更新且为 Turing 或更新架构；可继续使用 CPU", registry.minimum_windows_driver)
+            format!(
+                "当前设备不满足此下载方案，需要 NVIDIA 驱动 {} 或更新且为 Turing 或更新架构；可继续使用 CPU",
+                registry.minimum_windows_driver
+            )
         },
         devices,
         download_bytes: registry.packages.iter().map(|p| p.size).sum(),
@@ -75,14 +84,25 @@ pub(super) async fn cuda_detect() -> AppResult<Detection> {
         .await
         .map_err(|_| AppError::internal())?
 }
-pub(super) fn require_ready(model_directory: &Path)->AppResult<()>{
-    let detected=detect()?;
-    if !detected.available{return Err(AppError::new("GPU_UNSUPPORTED",&detected.reason));}
-    let local=model_directory.join(".runtimes/sherpa-cuda");
-    let resources=werc_wechat_win::asr::root()?;
-    let sherpa=if local.is_dir(){local}else{resources.join("sherpa-cuda")};
-    let whisper=resources.join("cuda/whisper-cli.exe");
-    if !runtime_ready(&sherpa)&&!whisper.is_file(){return Err(AppError::new("ASR_CUDA_NOT_READY","所选模型目录尚无完整 CUDA 配套组件，请先使用 CPU 并完成安装；已有设置保留"));}
+pub(super) fn require_ready(model_directory: &Path) -> AppResult<()> {
+    let detected = detect()?;
+    if !detected.available {
+        return Err(AppError::new("GPU_UNSUPPORTED", &detected.reason));
+    }
+    let local = model_directory.join(".runtimes/sherpa-cuda");
+    let resources = werc_wechat_win::asr::root()?;
+    let sherpa = if local.is_dir() {
+        local
+    } else {
+        resources.join("sherpa-cuda")
+    };
+    let whisper = resources.join("cuda/whisper-cli.exe");
+    if !runtime_ready(&sherpa) && !whisper.is_file() {
+        return Err(AppError::new(
+            "ASR_CUDA_NOT_READY",
+            "所选模型目录尚无完整 CUDA 配套组件，请先使用 CPU 并完成安装；已有设置保留",
+        ));
+    }
     Ok(())
 }
 struct Staging(PathBuf);

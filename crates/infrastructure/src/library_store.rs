@@ -97,7 +97,9 @@ impl SqliteRepository {
         if !backfill_seen.is_empty() {
             let mut upsert = tx.prepare_cached("INSERT INTO backfill_seen(account_id,row_id,content_digest) VALUES(?1,?2,?3) ON CONFLICT(account_id,row_id) DO UPDATE SET content_digest=excluded.content_digest").map_err(|_| AppError::internal())?;
             for (id, digest) in backfill_seen {
-                upsert.execute(params![account, id, digest]).map_err(|_| AppError::internal())?;
+                upsert
+                    .execute(params![account, id, digest])
+                    .map_err(|_| AppError::internal())?;
             }
         }
         tx.commit().map_err(|_| AppError::internal())

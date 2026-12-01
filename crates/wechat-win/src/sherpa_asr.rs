@@ -57,7 +57,11 @@ pub fn model_directory(id: &str) -> AppResult<PathBuf> {
 }
 fn available_model_directory(id: &str) -> AppResult<PathBuf> {
     let user = model_directory(id)?;
-    Ok(if user.exists() { user } else { super::asr::root()?.join("models").join(id) })
+    Ok(if user.exists() {
+        user
+    } else {
+        super::asr::root()?.join("models").join(id)
+    })
 }
 fn invalid(message: &str) -> AppError {
     AppError::new("ASR_MODEL_INVALID", message)
@@ -248,7 +252,8 @@ pub fn catalog() -> AppResult<Catalog> {
                 id: (*id).into(),
                 label: (*label).into(),
                 installed: check.is_ok(),
-                removable: model_directory(id).is_ok_and(|dir| dir.join("werc-import.json").is_file()),
+                removable: model_directory(id)
+                    .is_ok_and(|dir| dir.join("werc-import.json").is_file()),
                 reason: check.err().map(|e| e.message),
             }
         })
@@ -262,8 +267,12 @@ pub fn catalog() -> AppResult<Catalog> {
             &runtime_directory_for("cuda")?.join("sherpa-onnx-offline.exe"),
         ),
         provider: super::asr::execution()?.0.into(),
-        removable_runtime: import_runtime_directory("runtime")?.join("werc-import.json").is_file(),
-        removable_cuda_runtime: import_runtime_directory("runtime-cuda")?.join("werc-import.json").is_file(),
+        removable_runtime: import_runtime_directory("runtime")?
+            .join("werc-import.json")
+            .is_file(),
+        removable_cuda_runtime: import_runtime_directory("runtime-cuda")?
+            .join("werc-import.json")
+            .is_file(),
         models,
     })
 }
@@ -519,7 +528,11 @@ mod tests {
         let profile = fixture.0.join("execution_test.json");
         std::fs::write(&profile, br#"[{"cat":"Node","args":{"provider":"CPUExecutionProvider"}},{"cat":"Session","args":{"provider":"CUDAExecutionProvider"}}]"#).unwrap();
         assert!(!cuda_profile_used(&fixture.0).unwrap());
-        std::fs::write(&profile, br#"[{"cat":"Node","args":{"provider":"CUDAExecutionProvider"}}]"#).unwrap();
+        std::fs::write(
+            &profile,
+            br#"[{"cat":"Node","args":{"provider":"CUDAExecutionProvider"}}]"#,
+        )
+        .unwrap();
         assert!(cuda_profile_used(&fixture.0).unwrap());
         std::fs::write(&profile, b"invalid").unwrap();
         assert!(cuda_profile_used(&fixture.0).is_err());

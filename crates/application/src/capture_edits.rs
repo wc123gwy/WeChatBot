@@ -121,7 +121,10 @@ impl Application {
             ));
         }
         if let Some(extra) = patch.extra {
-            if after.username != extra.username || after.message.sender_username != extra.sender_username || after.message.server_id != extra.server_id {
+            if after.username != extra.username
+                || after.message.sender_username != extra.sender_username
+                || after.message.server_id != extra.server_id
+            {
                 after.message.at_user_list = None;
             }
             after.username = extra.username;
@@ -132,7 +135,7 @@ impl Application {
         after.message.text = patch.text;
         after.message.timestamp = patch.timestamp;
         after.message.message_type = patch.message_type;
-        after.app_subtype=capture_subtype(&after.message);
+        after.app_subtype = capture_subtype(&after.message);
         after.message.content_status = "edited_local".into();
         let change = Change {
             operation: "edit".into(),
@@ -396,7 +399,7 @@ impl Application {
             return Err(AppError::new("BUSY", "请先完成补读，再添加离线记录"));
         }
         let after = CaptureRow {
-            app_subtype:None,
+            app_subtype: None,
             username: username.into(),
             source_index: 0,
             message: LiveMessage {

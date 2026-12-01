@@ -7,7 +7,7 @@ use std::{
     path::PathBuf,
 };
 use werc_domain::AppResult;
-#[path="models_sherpa.rs"]
+#[path = "models_sherpa.rs"]
 pub(crate) mod sherpa;
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -55,9 +55,15 @@ pub(super) fn model_catalog(state: State<'_, Models>) -> AppResult<Catalog> {
     let status = werc_wechat_win::asr::status()?;
     Ok(Catalog {
         models: registry()?.models,
-        removable: status.models.iter().filter(|id| {
-            werc_wechat_win::asr::model_directory().is_ok_and(|root| root.join(format!("ggml-{id}.bin")).is_file())
-        }).cloned().collect(),
+        removable: status
+            .models
+            .iter()
+            .filter(|id| {
+                werc_wechat_win::asr::model_directory()
+                    .is_ok_and(|root| root.join(format!("ggml-{id}.bin")).is_file())
+            })
+            .cloned()
+            .collect(),
         installed: status.models,
         engine_available: werc_wechat_win::asr::whisper_runtime()?
             .join("whisper-cli.exe")

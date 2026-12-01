@@ -1,11 +1,11 @@
-# WeRC v1.2.7
+# WeRC v1.2.8
 
 适用于 Windows 10 1903 及以上 / Windows 11 x64。首次运行按全屏引导连接微信，可选授权 Bot；应用密码默认关闭。支持消息收发、资料浏览与导出、离线归档、语音转写及 HTTP / MCP 接入。
 
 ## 本版更新
 
-- 适配微信 4.2.1.11 x64：文字、引用、群提及、媒体收发、三项后台设置、仅自己可见的朋友圈发布、点赞、取消赞、评论、回复、删除本人动态和收藏下载。 / Added support for WeChat 4.2.1.11 x64, including messaging, background settings, private Moments publishing, likes, comments, replies, deleting your own posts, and Favorites downloads.
-- 修复历史补读、导出任务、便携版更新和发送队列；保留未知发送任务的原生错误码。 / Improved backfill, export jobs, portable updates, and the send queue. Unknown send results preserve the native error code when available.
+- 微信远程画面自动保持可捕获：连接后自动处理 Windows 捕获排除，微信重连后自动恢复；设置中保留手动修复入口。 / Keeps the WeChat window capturable for remote viewing and restores protection after reconnects, with a manual repair control in Settings.
+- 继续使用微信 4.2.1.11 x64 的完整原生能力，并保持原有收发、媒体、朋友圈、设置、API、MCP、导出与自动更新功能。 / Retains the existing WeChat 4.2.1.11 x64 native messaging and media features.
 
 ## 兼容与使用限制
 

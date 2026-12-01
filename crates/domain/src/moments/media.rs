@@ -107,7 +107,11 @@ pub fn media_descriptor(
         return Err(INVALID);
     }
     Ok(MomentMediaDescriptor {
-        moment: LiveMoment { anchor: selection.anchor.clone(), content: Some(observed), content_status: "parsed".into() },
+        moment: LiveMoment {
+            anchor: selection.anchor.clone(),
+            content: Some(observed),
+            content_status: "parsed".into(),
+        },
         url: node.text.to_string(),
         token,
         seed,

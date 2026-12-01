@@ -436,11 +436,16 @@ impl Application {
         }
         let status = self.source_capture_status_local(account, id)?;
         let mut digest = Sha256::new();
-        digest.update(serde_json::to_vec(&(account, id, root.revision, status.pages))
-            .map_err(|_| AppError::internal())?);
+        digest.update(
+            serde_json::to_vec(&(account, id, root.revision, status.pages))
+                .map_err(|_| AppError::internal())?,
+        );
         for index in 0..status.pages {
             check()?;
-            let page = self.repository.library_get(account, &format!("{id}:{index}"))?.header;
+            let page = self
+                .repository
+                .library_get(account, &format!("{id}:{index}"))?
+                .header;
             if page.kind != "capture_page" {
                 return Err(AppError::new("DOCUMENT_CORRUPTED", "归档页类型无效"));
             }
@@ -448,7 +453,10 @@ impl Application {
         }
         let current = self.repository.library_get(account, id)?.header;
         if current.revision != root.revision || current.kind != root.kind {
-            return Err(AppError::new("DOCUMENT_CONFLICT", "读取期间归档已变化，请重新读取"));
+            return Err(AppError::new(
+                "DOCUMENT_CONFLICT",
+                "读取期间归档已变化，请重新读取",
+            ));
         }
         check()?;
         Ok(hex::encode(digest.finalize()))

@@ -14,21 +14,34 @@ fn export(app: &Application, account: &str, item: RunItem, downloads: &Path) -> 
         .collect::<Vec<_>>();
     if item.run.spec.cache_images {
         for id in &ids {
-            let article=app.article_local(account,id)?;
-            if let Some(saved)=article.record.saved {
-                for index in 0..saved.images.len(){
-                    if app.article_run_local(account,&item.id)?.run.state!="exporting"{return Err(AppError::new("QUERY_CANCELED","文章任务已停止"));}
-                    let result=app.cache_article_image_local(account,id,index,&item.id);
-                    if let Err(e)=&result {if e.code=="QUERY_CANCELED"{return Err(e.clone());}}
-                    app.article_image_result_local(account,&item.id,id,index,result.err())?;
+            let article = app.article_local(account, id)?;
+            if let Some(saved) = article.record.saved {
+                for index in 0..saved.images.len() {
+                    if app.article_run_local(account, &item.id)?.run.state != "exporting" {
+                        return Err(AppError::new("QUERY_CANCELED", "文章任务已停止"));
+                    }
+                    let result = app.cache_article_image_local(account, id, index, &item.id);
+                    if let Err(e) = &result {
+                        if e.code == "QUERY_CANCELED" {
+                            return Err(e.clone());
+                        }
+                    }
+                    app.article_image_result_local(account, &item.id, id, index, result.err())?;
                 }
             }
         }
     }
     for row in &item.run.results {
-        if let Some(id)=&row.id {
-            let article=app.article_local(account,id)?;
-            if Some(article.revision)!=row.revision || article.record.owner_run.as_deref()!=Some(item.id.as_str()) {return Err(AppError::new("ARTICLE_RUN_CONTENT_CHANGED","采集文章已变化，请新建任务"));}
+        if let Some(id) = &row.id {
+            let article = app.article_local(account, id)?;
+            if Some(article.revision) != row.revision
+                || article.record.owner_run.as_deref() != Some(item.id.as_str())
+            {
+                return Err(AppError::new(
+                    "ARTICLE_RUN_CONTENT_CHANGED",
+                    "采集文章已变化，请新建任务",
+                ));
+            }
         }
     }
     for format in &item.run.spec.formats {
@@ -81,8 +94,11 @@ fn export(app: &Application, account: &str, item: RunItem, downloads: &Path) -> 
         artifact.published = true;
         app.article_artifact_local(account, &item.id, artifact)?;
     }
-    let current=app.article_run_local(account,&item.id)?;
-    let state = if !current.run.image_errors.is_empty() || !item.run.discovery_errors.is_empty() || item.run.results.iter().any(|r| r.error.is_some()) {
+    let current = app.article_run_local(account, &item.id)?;
+    let state = if !current.run.image_errors.is_empty()
+        || !item.run.discovery_errors.is_empty()
+        || item.run.results.iter().any(|r| r.error.is_some())
+    {
         "partial"
     } else {
         "succeeded"
@@ -164,9 +180,13 @@ pub(super) fn start(
             let worker = app.clone();
             let output = downloads.clone();
             match tauri::async_runtime::spawn_blocking(move || {
-                let Ok(_work) = worker.begin_background_work() else { return Ok(false); };
+                let Ok(_work) = worker.begin_background_work() else {
+                    return Ok(false);
+                };
                 tick(&worker, &output)
-            }).await {
+            })
+            .await
+            {
                 Ok(Ok(true)) => notifications::task_finished_at(&handle, "library"),
                 Ok(Err(e)) => diagnostics::record(&handle, "article-task", &e),
                 _ => {}

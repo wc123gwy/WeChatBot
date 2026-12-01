@@ -1,4 +1,4 @@
-﻿param([string]$OutputDirectory)
+param([string]$OutputDirectory)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'msvc-env.ps1')
 Initialize-MsvcEnvironment
@@ -30,7 +30,7 @@ try {
  if(@($zip.Entries|Where-Object Name).Count -ne $files.Count){throw 'Incomplete animation source archive'}
  foreach($file in $files){
   $relative=$file.FullName.Substring($source.Length+1).Replace('\','/')
-  $entry=$zip.GetEntry($relative)
+  $entry=$zip.Entries | Where-Object { $_.FullName.Replace('\','/') -eq $relative } | Select-Object -First 1
   if(-not $entry){throw 'Missing animation source entry'}
   $stream=$entry.Open();$sha=[Security.Cryptography.SHA256]::Create()
   try {$actual=([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose();$stream.Dispose()}

@@ -1,5 +1,5 @@
 #![cfg(windows)]
-#[path="support/owned_directory.rs"]
+#[path = "support/owned_directory.rs"]
 mod owned_directory;
 use std::sync::{
     Arc, Mutex,
@@ -380,15 +380,19 @@ fn video_transaction_rejects_stale_revisions_and_duplicate_without_orphan() {
 impl Fixture {
     fn revoke(&self, sequence: u64, id: &str, original: &str, session: &str) {
         *self.provider.pending.lock().unwrap() = Some(ReceivedText {
-            sequence, native_message_id: id.into(), text: String::new(), message_type: 10002,
-            metadata: Some(format!("<sysmsg><revokemsg><session>{session}</session><newmsgid>{original}</newmsgid><replacemsg>自动化测试撤回通知</replacemsg></revokemsg></sysmsg>")),
+            sequence,
+            native_message_id: id.into(),
+            text: String::new(),
+            message_type: 10002,
+            metadata: Some(format!(
+                "<sysmsg><revokemsg><session>{session}</session><newmsgid>{original}</newmsgid><replacemsg>自动化测试撤回通知</replacemsg></revokemsg></sysmsg>"
+            )),
         });
         self.step().unwrap();
     }
     fn new() -> Self {
-        let cleanup =
-            owned_directory::OwnedDirectory::new("werc-receive-fixture");
-        let dir=cleanup.0.clone();
+        let cleanup = owned_directory::OwnedDirectory::new("werc-receive-fixture");
+        let dir = cleanup.0.clone();
         let path = dir.join("state.sqlite3");
         let repo = Arc::new(SqliteRepository::open(&path).unwrap());
         let account = repo.register_account("owned receive fixture").unwrap().id;
@@ -446,7 +450,7 @@ impl Fixture {
             repo,
             provider,
             app,
-            _cleanup:cleanup,
+            _cleanup: cleanup,
         }
     }
     fn message(&self, sequence: u64, id: &str) {
@@ -473,111 +477,329 @@ impl Fixture {
 
 #[test]
 fn preservation_exact_original_deduplicates_reopens_and_keeps_after_disable() {
-    let f=Fixture::new();
-    f.app.configure_message_preservation_local(&f.account,"filehelper",true).unwrap();
-    f.message(1,"18446744073709551615"); f.step().unwrap();
-    f.revoke(2,"200","18446744073709551615","filehelper");
-    f.revoke(3,"201","18446744073709551615","filehelper");
-    let status=f.app.step_message_preservation_local(&f.account).unwrap();
-    assert_eq!(status.saved,1); assert_eq!(status.scanned_position,f.rows().last().unwrap().position);
-    let page=f.app.preserved_messages_local(&f.account,None,None,None).unwrap();
-    assert_eq!(page.data[0].state,"original_saved");
-    assert_eq!(page.data[0].text.as_deref(),Some("owned-private-body-never-sent"));
-    f.app.configure_message_preservation_local(&f.account,"filehelper",false).unwrap();
-    let app=Application::new(Arc::new(SqliteRepository::open(&f.path).unwrap()),f.provider.clone());
-    assert!(app.message_preservation_status_local(&f.account).unwrap().conversations.is_empty());
-    assert_eq!(app.preserved_messages_local(&f.account,None,None,Some("original_saved")).unwrap().data.len(),1);
-    for bytes in [std::fs::read(&f.path).unwrap(),std::fs::read(f.path.with_extension("sqlite3-wal")).unwrap_or_default()] {
-        assert!(!bytes.windows(b"owned-private-body-never-sent".len()).any(|w|w==b"owned-private-body-never-sent"));
+    let f = Fixture::new();
+    f.app
+        .configure_message_preservation_local(&f.account, "filehelper", true)
+        .unwrap();
+    f.message(1, "18446744073709551615");
+    f.step().unwrap();
+    f.revoke(2, "200", "18446744073709551615", "filehelper");
+    f.revoke(3, "201", "18446744073709551615", "filehelper");
+    let status = f.app.step_message_preservation_local(&f.account).unwrap();
+    assert_eq!(status.saved, 1);
+    assert_eq!(status.scanned_position, f.rows().last().unwrap().position);
+    let page = f
+        .app
+        .preserved_messages_local(&f.account, None, None, None)
+        .unwrap();
+    assert_eq!(page.data[0].state, "original_saved");
+    assert_eq!(
+        page.data[0].text.as_deref(),
+        Some("owned-private-body-never-sent")
+    );
+    f.app
+        .configure_message_preservation_local(&f.account, "filehelper", false)
+        .unwrap();
+    let app = Application::new(
+        Arc::new(SqliteRepository::open(&f.path).unwrap()),
+        f.provider.clone(),
+    );
+    assert!(
+        app.message_preservation_status_local(&f.account)
+            .unwrap()
+            .conversations
+            .is_empty()
+    );
+    assert_eq!(
+        app.preserved_messages_local(&f.account, None, None, Some("original_saved"))
+            .unwrap()
+            .data
+            .len(),
+        1
+    );
+    for bytes in [
+        std::fs::read(&f.path).unwrap(),
+        std::fs::read(f.path.with_extension("sqlite3-wal")).unwrap_or_default(),
+    ] {
+        assert!(
+            !bytes
+                .windows(b"owned-private-body-never-sent".len())
+                .any(|w| w == b"owned-private-body-never-sent")
+        );
     }
 }
 
 #[test]
 fn preservation_missing_original_fills_only_exact_identity_and_conversation() {
-    let f=Fixture::new();
-    f.app.configure_message_preservation_local(&f.account,"filehelper",true).unwrap();
-    f.revoke(1,"201","123","filehelper");
+    let f = Fixture::new();
+    f.app
+        .configure_message_preservation_local(&f.account, "filehelper", true)
+        .unwrap();
+    f.revoke(1, "201", "123", "filehelper");
     f.app.step_message_preservation_local(&f.account).unwrap();
-    assert_eq!(f.app.preserved_messages_local(&f.account,None,None,None).unwrap().data[0].state,"original_not_observed");
-    let login=f.provider.context.lock().unwrap().sender_id.clone();
-    *f.provider.route.lock().unwrap()=Some(ReceivedRoute{sender:"owned-other".into(),receiver:login,conversation:"owned-other".into()});
-    f.message(2,"123");f.step().unwrap();
+    assert_eq!(
+        f.app
+            .preserved_messages_local(&f.account, None, None, None)
+            .unwrap()
+            .data[0]
+            .state,
+        "original_not_observed"
+    );
+    let login = f.provider.context.lock().unwrap().sender_id.clone();
+    *f.provider.route.lock().unwrap() = Some(ReceivedRoute {
+        sender: "owned-other".into(),
+        receiver: login,
+        conversation: "owned-other".into(),
+    });
+    f.message(2, "123");
+    f.step().unwrap();
     f.app.step_message_preservation_local(&f.account).unwrap();
-    assert_eq!(f.app.preserved_messages_local(&f.account,None,None,None).unwrap().data[0].state,"original_not_observed");
-    *f.provider.route.lock().unwrap()=None;
-    f.message(3,"123");f.step().unwrap();
+    assert_eq!(
+        f.app
+            .preserved_messages_local(&f.account, None, None, None)
+            .unwrap()
+            .data[0]
+            .state,
+        "original_not_observed"
+    );
+    *f.provider.route.lock().unwrap() = None;
+    f.message(3, "123");
+    f.step().unwrap();
     f.app.step_message_preservation_local(&f.account).unwrap();
-    assert_eq!(f.app.preserved_messages_local(&f.account,None,None,None).unwrap().data[0].state,"original_saved");
-    assert!(f.app.preserved_messages_local(&f.account,None,Some("owned-other"),None).unwrap().data.is_empty());
-    assert!(f.app.preserved_messages_local(&f.account,None,None,Some("unknown")).is_err());
+    assert_eq!(
+        f.app
+            .preserved_messages_local(&f.account, None, None, None)
+            .unwrap()
+            .data[0]
+            .state,
+        "original_saved"
+    );
+    assert!(
+        f.app
+            .preserved_messages_local(&f.account, None, Some("owned-other"), None)
+            .unwrap()
+            .data
+            .is_empty()
+    );
+    assert!(
+        f.app
+            .preserved_messages_local(&f.account, None, None, Some("unknown"))
+            .is_err()
+    );
 }
 
 #[test]
 fn preservation_rejects_ambiguous_notices_and_rescan_does_not_multiply_errors() {
-    let f=Fixture::new();f.app.configure_message_preservation_local(&f.account,"filehelper",true).unwrap();
-    f.message(1,"123");f.step().unwrap();
-    f.revoke(2,"201","123","owned-other");
-    f.revoke(3,"202","0123","filehelper");
-    f.revoke(4,"203","0","filehelper");
-    let s=f.app.step_message_preservation_local(&f.account).unwrap();
-    assert_eq!(s.saved,0);assert_eq!(s.unrecognized_notices,3);
-    f.app.configure_message_preservation_local(&f.account,"owned-other",true).unwrap();
-    let s=f.app.step_message_preservation_local(&f.account).unwrap();
-    assert_eq!(s.saved,0);assert_eq!(s.unrecognized_notices,3);
-    assert_eq!(f.rows().len(),4); // No suppression of the original receive stream.
+    let f = Fixture::new();
+    f.app
+        .configure_message_preservation_local(&f.account, "filehelper", true)
+        .unwrap();
+    f.message(1, "123");
+    f.step().unwrap();
+    f.revoke(2, "201", "123", "owned-other");
+    f.revoke(3, "202", "0123", "filehelper");
+    f.revoke(4, "203", "0", "filehelper");
+    let s = f.app.step_message_preservation_local(&f.account).unwrap();
+    assert_eq!(s.saved, 0);
+    assert_eq!(s.unrecognized_notices, 3);
+    f.app
+        .configure_message_preservation_local(&f.account, "owned-other", true)
+        .unwrap();
+    let s = f.app.step_message_preservation_local(&f.account).unwrap();
+    assert_eq!(s.saved, 0);
+    assert_eq!(s.unrecognized_notices, 3);
+    assert_eq!(f.rows().len(), 4); // No suppression of the original receive stream.
 }
 
 #[test]
 fn preservation_checkpoint_rolls_back_on_storage_failure() {
-    let f=Fixture::new();f.app.configure_message_preservation_local(&f.account,"filehelper",true).unwrap();
-    f.message(1,"123");f.step().unwrap();f.revoke(2,"201","123","filehelper");
+    let f = Fixture::new();
+    f.app
+        .configure_message_preservation_local(&f.account, "filehelper", true)
+        .unwrap();
+    f.message(1, "123");
+    f.step().unwrap();
+    f.revoke(2, "201", "123", "filehelper");
     f.db().execute_batch("CREATE TRIGGER owned_preservation_failure BEFORE INSERT ON library_documents BEGIN SELECT RAISE(ABORT,'owned failure'); END;").unwrap();
     assert!(f.app.step_message_preservation_local(&f.account).is_err());
-    assert_eq!(f.app.message_preservation_status_local(&f.account).unwrap().scanned_position,0);
-    f.db().execute_batch("DROP TRIGGER owned_preservation_failure").unwrap();
-    assert_eq!(f.app.step_message_preservation_local(&f.account).unwrap().saved,1);
+    assert_eq!(
+        f.app
+            .message_preservation_status_local(&f.account)
+            .unwrap()
+            .scanned_position,
+        0
+    );
+    f.db()
+        .execute_batch("DROP TRIGGER owned_preservation_failure")
+        .unwrap();
+    assert_eq!(
+        f.app
+            .step_message_preservation_local(&f.account)
+            .unwrap()
+            .saved,
+        1
+    );
 }
 
 #[test]
 fn preservation_backup_restores_copies_without_enabling_another_account() {
-    let f=Fixture::new();f.app.configure_message_preservation_local(&f.account,"filehelper",true).unwrap();
-    f.message(1,"123");f.step().unwrap();f.revoke(2,"201","123","filehelper");
+    let f = Fixture::new();
+    f.app
+        .configure_message_preservation_local(&f.account, "filehelper", true)
+        .unwrap();
+    f.message(1, "123");
+    f.step().unwrap();
+    f.revoke(2, "201", "123", "filehelper");
     f.app.step_message_preservation_local(&f.account).unwrap();
-    let mut bytes=Vec::new();
-    f.app.backup_library_local(&f.account,"owned-password-123","owned-preservation-backup",&mut bytes).unwrap();
-    let restored=Fixture::new();let other=&restored.account;
-    restored.app.restore_library_local(other,"owned-password-123","owned-preservation-restore",&mut std::io::Cursor::new(bytes)).unwrap();
-    let status=restored.app.message_preservation_status_local(other).unwrap();
-    assert!(status.conversations.is_empty());assert_eq!(status.saved,1);
-    assert_eq!(restored.app.preserved_messages_local(other,None,None,None).unwrap().data[0].text.as_deref(),Some("owned-private-body-never-sent"));
+    let mut bytes = Vec::new();
+    f.app
+        .backup_library_local(
+            &f.account,
+            "owned-password-123",
+            "owned-preservation-backup",
+            &mut bytes,
+        )
+        .unwrap();
+    let restored = Fixture::new();
+    let other = &restored.account;
+    restored
+        .app
+        .restore_library_local(
+            other,
+            "owned-password-123",
+            "owned-preservation-restore",
+            &mut std::io::Cursor::new(bytes),
+        )
+        .unwrap();
+    let status = restored
+        .app
+        .message_preservation_status_local(other)
+        .unwrap();
+    assert!(status.conversations.is_empty());
+    assert_eq!(status.saved, 1);
+    assert_eq!(
+        restored
+            .app
+            .preserved_messages_local(other, None, None, None)
+            .unwrap()
+            .data[0]
+            .text
+            .as_deref(),
+        Some("owned-private-body-never-sent")
+    );
 }
 
 #[tokio::test]
 async fn preservation_api_and_mcp_enforce_read_and_write_scopes() {
-    use axum::{body::Body,http::Request};use http_body_util::BodyExt;use tower::ServiceExt;
-    let f=Fixture::new();
-    let reader=f.app.issue_token_local("owned preservation read",vec![f.account.clone()],vec!["messages:read".into()],1).unwrap();
-    let writer=f.app.issue_token_local("owned preservation write",vec![f.account.clone()],vec!["messages:read".into(),"operations:create".into()],1).unwrap();
-    let denied=f.app.issue_token_local("owned preservation denied",vec![f.account.clone()],vec!["accounts:read".into()],1).unwrap();
-    let other="owned-out-of-scope-account";
-    f.app.enable_api(true);let account=f.account.clone();let app=Arc::new(f.app);let router=werc_http_api::router(app.clone());
-    let call=|endpoint:&str,secret:&str,body:serde_json::Value| Request::builder().method("POST").uri(endpoint).header("Authorization",format!("Bearer {secret}")).header("Content-Type","application/json").body(Body::from(body.to_string())).unwrap();
-    for (secret,action,expected) in [(&reader.secret,"status",200),(&reader.secret,"list",200),(&reader.secret,"configure",403),(&reader.secret,"step",403),(&writer.secret,"configure",200),(&writer.secret,"step",200),(&denied.secret,"status",403)] {
-        let mut body=serde_json::json!({"action":action,"account_id":account});
-        if action=="configure"{body["conversation"]="filehelper".into();body["enabled"]=true.into();}
-        let response=router.clone().oneshot(call("/api/v1/messages/preservation",secret,body)).await.unwrap();
-        let status=response.status();let bytes=response.into_body().collect().await.unwrap().to_bytes();assert_eq!(status,expected,"{}",String::from_utf8_lossy(&bytes));
+    use axum::{body::Body, http::Request};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+    let f = Fixture::new();
+    let reader = f
+        .app
+        .issue_token_local(
+            "owned preservation read",
+            vec![f.account.clone()],
+            vec!["messages:read".into()],
+            1,
+        )
+        .unwrap();
+    let writer = f
+        .app
+        .issue_token_local(
+            "owned preservation write",
+            vec![f.account.clone()],
+            vec!["messages:read".into(), "operations:create".into()],
+            1,
+        )
+        .unwrap();
+    let denied = f
+        .app
+        .issue_token_local(
+            "owned preservation denied",
+            vec![f.account.clone()],
+            vec!["accounts:read".into()],
+            1,
+        )
+        .unwrap();
+    let other = "owned-out-of-scope-account";
+    f.app.enable_api(true);
+    let account = f.account.clone();
+    let app = Arc::new(f.app);
+    let router = werc_http_api::router(app.clone());
+    let call = |endpoint: &str, secret: &str, body: serde_json::Value| {
+        Request::builder()
+            .method("POST")
+            .uri(endpoint)
+            .header("Authorization", format!("Bearer {secret}"))
+            .header("Content-Type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    for (secret, action, expected) in [
+        (&reader.secret, "status", 200),
+        (&reader.secret, "list", 200),
+        (&reader.secret, "configure", 403),
+        (&reader.secret, "step", 403),
+        (&writer.secret, "configure", 200),
+        (&writer.secret, "step", 200),
+        (&denied.secret, "status", 403),
+    ] {
+        let mut body = serde_json::json!({"action":action,"account_id":account});
+        if action == "configure" {
+            body["conversation"] = "filehelper".into();
+            body["enabled"] = true.into();
+        }
+        let response = router
+            .clone()
+            .oneshot(call("/api/v1/messages/preservation", secret, body))
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(status, expected, "{}", String::from_utf8_lossy(&bytes));
     }
-    assert_eq!(router.clone().oneshot(call("/api/v1/messages/preservation",&writer.secret,serde_json::json!({"action":"status","account_id":other}))).await.unwrap().status(),403);
-    for (action,is_error) in [("status",false),("list",false),("configure",true),("step",true)] {
-        let mut body=serde_json::json!({"action":action,"account_id":account});
-        if action=="configure"{body["conversation"]="filehelper".into();body["enabled"]=false.into();}
-        let rpc=serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"api_read","arguments":{"method":"POST","path":"/api/v1/messages/preservation","body":body}}});
-        let response=router.clone().oneshot(call("/mcp/read",&writer.secret,rpc)).await.unwrap();
-        let value:serde_json::Value=serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
-        assert_eq!(value["result"]["isError"],is_error,"{value}");
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(call(
+                "/api/v1/messages/preservation",
+                &writer.secret,
+                serde_json::json!({"action":"status","account_id":other})
+            ))
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    for (action, is_error) in [
+        ("status", false),
+        ("list", false),
+        ("configure", true),
+        ("step", true),
+    ] {
+        let mut body = serde_json::json!({"action":action,"account_id":account});
+        if action == "configure" {
+            body["conversation"] = "filehelper".into();
+            body["enabled"] = false.into();
+        }
+        let rpc = serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"api_read","arguments":{"method":"POST","path":"/api/v1/messages/preservation","body":body}}});
+        let response = router
+            .clone()
+            .oneshot(call("/mcp/read", &writer.secret, rpc))
+            .await
+            .unwrap();
+        let value: serde_json::Value =
+            serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(value["result"]["isError"], is_error, "{value}");
     }
-    assert_eq!(app.message_preservation_status_local(&account).unwrap().conversations,vec!["filehelper"]);
+    assert_eq!(
+        app.message_preservation_status_local(&account)
+            .unwrap()
+            .conversations,
+        vec!["filehelper"]
+    );
 }
 
 #[test]
@@ -987,7 +1209,7 @@ fn typed_metadata_is_encrypted_durable_and_ack_loss_never_duplicates() {
 }
 #[test]
 fn additional_observed_types_survive_reopen_and_project_safe_display_cards() {
-    let f=Fixture::new();
+    let f = Fixture::new();
     for (i,(kind,metadata,expected)) in [
         (37,"<msg content='自动化测试验证' ticket='private-ticket'/>","friend_request"),
         (42,"<msg username='owned-contact' nickname='自动化测试名片'/>","contact"),
@@ -1336,32 +1558,68 @@ async fn native_image_api_handles_verified_group_envelope_and_reports_invalid_me
     let f = Fixture::new();
     let login = f.provider.context.lock().unwrap().sender_id.clone();
     *f.provider.route.lock().unwrap() = Some(ReceivedRoute {
-        sender: "owned@chatroom".into(), receiver: login, conversation: "owned@chatroom".into(),
+        sender: "owned@chatroom".into(),
+        receiver: login,
+        conversation: "owned@chatroom".into(),
     });
     let sample = include_str!("../../../tests/fixtures/received-image-group-1823-synthetic.xml");
-    for (sequence, metadata) in [(1, sample.to_owned()), (2, sample.replace("cdnmidimgurl=", "missingkey="))] {
+    for (sequence, metadata) in [
+        (1, sample.to_owned()),
+        (2, sample.replace("cdnmidimgurl=", "missingkey=")),
+    ] {
         *f.provider.pending.lock().unwrap() = Some(ReceivedText {
-            sequence, native_message_id: (9000 + sequence).to_string(), text: String::new(),
-            message_type: 3, metadata: Some(metadata),
+            sequence,
+            native_message_id: (9000 + sequence).to_string(),
+            text: String::new(),
+            message_type: 3,
+            metadata: Some(metadata),
         });
         f.step().unwrap();
     }
     let positions: Vec<_> = f.rows().iter().map(|r| r.position).collect();
-    let writer = f.app.issue_token_local("writer", vec![f.account.clone()],
-        vec!["messages:read".into(), "media:write".into()], 1).unwrap();
+    let writer = f
+        .app
+        .issue_token_local(
+            "writer",
+            vec![f.account.clone()],
+            vec!["messages:read".into(), "media:write".into()],
+            1,
+        )
+        .unwrap();
     f.app.enable_api(true);
     let router = werc_http_api::router(Arc::new(f.app));
-    let req = |pos| Request::builder().method("POST")
-        .uri(format!("/api/v1/messages/native/{pos}/image?account_id={}", f.account))
-        .header("Authorization", format!("Bearer {}", writer.secret))
-        .body(Body::empty()).unwrap();
-    assert_eq!(router.clone().oneshot(req(positions[0])).await.unwrap().status(), 200);
+    let req = |pos| {
+        Request::builder()
+            .method("POST")
+            .uri(format!(
+                "/api/v1/messages/native/{pos}/image?account_id={}",
+                f.account
+            ))
+            .header("Authorization", format!("Bearer {}", writer.secret))
+            .body(Body::empty())
+            .unwrap()
+    };
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(req(positions[0]))
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
     let response = router.oneshot(req(positions[1])).await.unwrap();
     assert_eq!(response.status(), 422);
-    let body: serde_json::Value = serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let body: serde_json::Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(body["error"]["code"], "RECEIVED_MEDIA_INVALID");
     assert_eq!(body["error"]["retryable"], false);
-    assert!(body["error"]["message"].as_str().unwrap().contains("请勿原样重试"));
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("请勿原样重试")
+    );
     assert_eq!(f.provider.downloads.load(Ordering::SeqCst), 1);
 }
 

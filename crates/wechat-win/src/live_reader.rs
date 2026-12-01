@@ -648,7 +648,12 @@ pub fn conversation_window_cancellable(
                 }
             })
             || row.message_type.parse::<i64>().is_err()
-            || row.at_user_list.as_ref().is_some_and(|users| users.len()>256 || users.iter().any(|s| !werc_domain::live::valid_live_username(s)))
+            || row.at_user_list.as_ref().is_some_and(|users| {
+                users.len() > 256
+                    || users
+                        .iter()
+                        .any(|s| !werc_domain::live::valid_live_username(s))
+            })
             || row
                 .sender_username
                 .as_ref()
@@ -666,7 +671,10 @@ pub fn conversation_window_cancellable(
                 m.len() > 16384
                     || m.contains('\0')
                     || row.message_type.parse::<i64>().map_or(true, |t| {
-                        !matches!(t & 0xffffffff, 3 | 37 | 42 | 43 | 47 | 48 | 49 | 50 | 10000 | 10002)
+                        !matches!(
+                            t & 0xffffffff,
+                            3 | 37 | 42 | 43 | 47 | 48 | 49 | 50 | 10000 | 10002
+                        )
                     })
             })
             || !matches!(

@@ -145,7 +145,8 @@ impl Application {
                     continue;
                 };
                 let own = moment.anchor.username == *login;
-                if matches!(filter.view,AnalysisView::All|AnalysisView::Private) && within(content.timestamp, filter)
+                if matches!(filter.view, AnalysisView::All | AnalysisView::Private)
+                    && within(content.timestamp, filter)
                     && (own || included(&moment.anchor.username, login, filter))
                 {
                     result.observed_posts += 1;

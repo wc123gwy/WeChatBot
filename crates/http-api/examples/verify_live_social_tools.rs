@@ -61,7 +61,9 @@ fn run(
     let fingerprint = hex::encode(Sha256::digest(
         format!("WeRC/setup-source/v1\0{canonical}").as_bytes(),
     ));
-    let repo = Arc::new(SqliteRepository::open(&output_directory.join("state.sqlite3"))?);
+    let repo = Arc::new(SqliteRepository::open(
+        &output_directory.join("state.sqlite3"),
+    )?);
     let account = repo
         .setup_account_for_source("isolated capture verification", &fingerprint)?
         .id;
@@ -87,7 +89,11 @@ fn run(
             .max_by_key(|d| &d.relative_path)
             .ok_or_else(|| error("SOURCE_UNAVAILABLE"))?;
         let path = root.join(&candidate.relative_path);
-        let paths = vec![path.clone(), root.join("db_storage/session/session.db"), root.join("db_storage/sns/sns.db")];
+        let paths = vec![
+            path.clone(),
+            root.join("db_storage/session/session.db"),
+            root.join("db_storage/sns/sns.db"),
+        ];
         let before = digests(&paths)?;
         let text = path.to_str().ok_or_else(|| error("SOURCE_PATH"))?;
         app.bind_live_source_local(&account, text, true)?;
@@ -113,11 +119,15 @@ fn run(
         if !capture.complete_selected_sources || capture.rows == 0 {
             return Err(error("CAPTURE_INCOMPLETE"));
         }
-        app.configure_moment_preservation_local(&account,true)?;
-        let preserved=app.step_moment_preservation_local(&account)?;
-        if preserved.error.is_some() || preserved.saved==0 {return Err(error("SOCIAL_SAMPLE_MISSING"));}
-        app.configure_moment_preservation_local(&account,false)?;
-        let reopened_repository=Arc::new(SqliteRepository::open(&output_directory.join("state.sqlite3"))?);
+        app.configure_moment_preservation_local(&account, true)?;
+        let preserved = app.step_moment_preservation_local(&account)?;
+        if preserved.error.is_some() || preserved.saved == 0 {
+            return Err(error("SOCIAL_SAMPLE_MISSING"));
+        }
+        app.configure_moment_preservation_local(&account, false)?;
+        let reopened_repository = Arc::new(SqliteRepository::open(
+            &output_directory.join("state.sqlite3"),
+        )?);
         let reopened = Application::new(reopened_repository, provider.clone());
         let recovered = reopened.source_capture_status_local(&account, &capture.id)?;
         if recovered.pages != capture.pages || recovered.rows != capture.rows {
@@ -134,45 +144,121 @@ fn run(
         {
             return Err(error("REPORT_MISMATCH"));
         }
-        use werc_application::capture_timeline::{TimelineMode,TimelineQuery};
-        let mut timelines=Vec::new();
-        for mode in [TimelineMode::All,TimelineMode::Private,TimelineMode::WaitingMe,TimelineMode::WaitingThem,TimelineMode::Mentions] {
-            let query=TimelineQuery{mode,..Default::default()};
-            let timeline=reopened.capture_timeline_local(&account,&capture.id,&query,None,"real-social-timeline")?;
-            let mut next_rows=0;
-            if let Some(cursor)=&timeline.next {
-                let next=reopened.capture_timeline_local(&account,&capture.id,&query,Some(cursor),"real-social-timeline-next")?;
-                let last=timeline.data.last().ok_or_else(||error("TIMELINE_CURSOR_WITHOUT_ROWS"))?;
-                if next.data.iter().any(|r|(r.timestamp,r.page,r.row)>=(last.timestamp,last.page,last.row)){return Err(error("TIMELINE_ORDER"));}
-                next_rows=next.data.len();
+        use werc_application::capture_timeline::{TimelineMode, TimelineQuery};
+        let mut timelines = Vec::new();
+        for mode in [
+            TimelineMode::All,
+            TimelineMode::Private,
+            TimelineMode::WaitingMe,
+            TimelineMode::WaitingThem,
+            TimelineMode::Mentions,
+        ] {
+            let query = TimelineQuery {
+                mode,
+                ..Default::default()
+            };
+            let timeline = reopened.capture_timeline_local(
+                &account,
+                &capture.id,
+                &query,
+                None,
+                "real-social-timeline",
+            )?;
+            let mut next_rows = 0;
+            if let Some(cursor) = &timeline.next {
+                let next = reopened.capture_timeline_local(
+                    &account,
+                    &capture.id,
+                    &query,
+                    Some(cursor),
+                    "real-social-timeline-next",
+                )?;
+                let last = timeline
+                    .data
+                    .last()
+                    .ok_or_else(|| error("TIMELINE_CURSOR_WITHOUT_ROWS"))?;
+                if next
+                    .data
+                    .iter()
+                    .any(|r| (r.timestamp, r.page, r.row) >= (last.timestamp, last.page, last.row))
+                {
+                    return Err(error("TIMELINE_ORDER"));
+                }
+                next_rows = next.data.len();
             }
             timelines.push(serde_json::json!({"mode":mode,"first_page":timeline.data.len(),"next_page":next_rows,"scanned":timeline.scanned,"mentions":timeline.summary.mentions}));
         }
-        let filter=werc_application::capture_tools::CaptureFilter::default();
-        let social=reopened.capture_social_report_local(&account,&capture.id,&filter,"real-social-report")?;
-        if social.unreadable_posts!=0 || social.unmatched_login_posts!=0 || social.observed_posts==0 {return Err(error("SOCIAL_RECORDS_INCOMPLETE"));}
-        let mut exports=Vec::new();
-        for format in ["json","txt","html"] {
-            let bytes=zeroize::Zeroizing::new(reopened.export_capture_social_local(&account,&capture.id,&filter,format,"real-social-export")?);
-            if bytes.is_empty(){return Err(error("SOCIAL_EXPORT_EMPTY"));}
-            if format=="json" {let value:serde_json::Value=serde_json::from_slice(&bytes).map_err(|_|error("SOCIAL_EXPORT_INVALID"))?;if value["contacts"].as_array().map(Vec::len)!=Some(social.contacts.len()){return Err(error("SOCIAL_EXPORT_COUNT"));}}
-            exports.push(serde_json::json!({"format":format,"bytes":bytes.len(),"sha256":hex::encode(Sha256::digest(&*bytes))}));
+        let filter = werc_application::capture_tools::CaptureFilter::default();
+        let social = reopened.capture_social_report_local(
+            &account,
+            &capture.id,
+            &filter,
+            "real-social-report",
+        )?;
+        if social.unreadable_posts != 0
+            || social.unmatched_login_posts != 0
+            || social.observed_posts == 0
+        {
+            return Err(error("SOCIAL_RECORDS_INCOMPLETE"));
         }
-        let mut located=false;
-        for index in 0..capture.pages {
-            let page=reopened.source_capture_page_local(&account,&capture.id,index)?;
-            for row in &page.rows {
-                if let Some(id)=row.message.server_id.as_deref().filter(|s|*s!="0") {
-                    let found=reopened.capture_message_location_local(&account,&capture.id,&row.username,id,"real-social-locate")?;
-                    let target=reopened.source_capture_page_local(&account,&capture.id,found.position.page)?;
-                    let matched=target.rows.get(found.position.row).ok_or_else(||error("LOCATOR_ROW_MISSING"))?;
-                    if matched.username!=row.username || matched.message.server_id.as_deref()!=Some(id) {return Err(error("LOCATOR_IDENTITY_MISMATCH"));}
-                    located=true;break;
+        let mut exports = Vec::new();
+        for format in ["json", "txt", "html"] {
+            let bytes = zeroize::Zeroizing::new(reopened.export_capture_social_local(
+                &account,
+                &capture.id,
+                &filter,
+                format,
+                "real-social-export",
+            )?);
+            if bytes.is_empty() {
+                return Err(error("SOCIAL_EXPORT_EMPTY"));
+            }
+            if format == "json" {
+                let value: serde_json::Value =
+                    serde_json::from_slice(&bytes).map_err(|_| error("SOCIAL_EXPORT_INVALID"))?;
+                if value["contacts"].as_array().map(Vec::len) != Some(social.contacts.len()) {
+                    return Err(error("SOCIAL_EXPORT_COUNT"));
                 }
             }
-            if located {break;}
+            exports.push(serde_json::json!({"format":format,"bytes":bytes.len(),"sha256":hex::encode(Sha256::digest(&*bytes))}));
         }
-        if !located{return Err(error("LOCATOR_SAMPLE_MISSING"));}
+        let mut located = false;
+        for index in 0..capture.pages {
+            let page = reopened.source_capture_page_local(&account, &capture.id, index)?;
+            for row in &page.rows {
+                if let Some(id) = row.message.server_id.as_deref().filter(|s| *s != "0") {
+                    let found = reopened.capture_message_location_local(
+                        &account,
+                        &capture.id,
+                        &row.username,
+                        id,
+                        "real-social-locate",
+                    )?;
+                    let target = reopened.source_capture_page_local(
+                        &account,
+                        &capture.id,
+                        found.position.page,
+                    )?;
+                    let matched = target
+                        .rows
+                        .get(found.position.row)
+                        .ok_or_else(|| error("LOCATOR_ROW_MISSING"))?;
+                    if matched.username != row.username
+                        || matched.message.server_id.as_deref() != Some(id)
+                    {
+                        return Err(error("LOCATOR_IDENTITY_MISMATCH"));
+                    }
+                    located = true;
+                    break;
+                }
+            }
+            if located {
+                break;
+            }
+        }
+        if !located {
+            return Err(error("LOCATOR_SAMPLE_MISSING"));
+        }
         if !app.sends_local(&account)?.is_empty() {
             return Err(error("UNEXPECTED_SEND"));
         }
@@ -205,7 +291,9 @@ fn main() {
         &args[5],
     ) {
         Ok(v) => v,
-        Err(e) => serde_json::json!({"passed":false,"error":e.code,"message":e.message,"messages_sent":false}),
+        Err(e) => {
+            serde_json::json!({"passed":false,"error":e.code,"message":e.message,"messages_sent":false})
+        }
     };
     let mut f = std::fs::OpenOptions::new()
         .write(true)

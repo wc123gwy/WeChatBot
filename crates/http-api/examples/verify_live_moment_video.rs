@@ -260,16 +260,24 @@ fn run(
         )?;
         bundle.sync_all().map_err(|_| error("OUTPUT_FAILED"))?;
         drop(bundle);
-        let mut zip=zip::ZipArchive::new(std::fs::File::open(output.join("offline-moments.zip")).map_err(|_|error("OUTPUT_FAILED"))?).map_err(|_|error("BUNDLE_INVALID"))?;
-        let mut bundled_hashes=std::collections::BTreeSet::new();
+        let mut zip = zip::ZipArchive::new(
+            std::fs::File::open(output.join("offline-moments.zip"))
+                .map_err(|_| error("OUTPUT_FAILED"))?,
+        )
+        .map_err(|_| error("BUNDLE_INVALID"))?;
+        let mut bundled_hashes = std::collections::BTreeSet::new();
         for index in 0..zip.len() {
-            let mut entry=zip.by_index(index).map_err(|_|error("BUNDLE_INVALID"))?;
-            if !entry.name().starts_with("media/") {continue}
-            let mut bytes=zeroize::Zeroizing::new(Vec::new());
-            std::io::Read::read_to_end(&mut entry,&mut bytes).map_err(|_|error("BUNDLE_INVALID"))?;
+            let mut entry = zip.by_index(index).map_err(|_| error("BUNDLE_INVALID"))?;
+            if !entry.name().starts_with("media/") {
+                continue;
+            }
+            let mut bytes = zeroize::Zeroizing::new(Vec::new());
+            std::io::Read::read_to_end(&mut entry, &mut bytes)
+                .map_err(|_| error("BUNDLE_INVALID"))?;
             bundled_hashes.insert(hex::encode(Sha256::digest(&*bytes)));
         }
-        let bundle_verified=saved.iter().all(|(_,hash)|bundled_hashes.contains(hash)) && summary.media==saved.len() as u64;
+        let bundle_verified = saved.iter().all(|(_, hash)| bundled_hashes.contains(hash))
+            && summary.media == saved.len() as u64;
         let unchanged = before == digests(&paths)?;
         Ok(
             serde_json::json!({"passed":unchanged&&videos>0&&live>0&&decoded==videos+live&&lookup_code==22&&lookup_state==5&&bundle_verified,"lookup_code":lookup_code,"lookup_state":lookup_state,"owned_test_present":owned_test_sns_id.is_some(),"fully_decoded_after_reopen":decoded,"images":images,"videos":videos,"live_fragments":live,"media":reports,"encrypted_store_reopened":true,"bundle":summary,"bundle_media_hashes_verified":bundle_verified,"background_preservation_enabled":false,"source_db_wal_shm_bytes_unchanged":unchanged,"messages_sent":false,"normal_product_state_opened":false,"complete_product":false}),

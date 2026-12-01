@@ -77,7 +77,12 @@ pub(crate) fn encode_window(window: &LiveWindow) -> AppResult<Zeroizing<Vec<u8>>
             || previous.is_some_and(|p| (row.timestamp, id) >= p)
             || row.server_id.as_ref().is_some_and(|s| s.len() > 20)
             || row.message_type.len() > 20
-            || row.at_user_list.as_ref().is_some_and(|users| users.len()>256 || users.iter().any(|s| !werc_domain::live::valid_live_username(s)))
+            || row.at_user_list.as_ref().is_some_and(|users| {
+                users.len() > 256
+                    || users
+                        .iter()
+                        .any(|s| !werc_domain::live::valid_live_username(s))
+            })
             || row.content_status.len() > 32
             || row
                 .sender_username

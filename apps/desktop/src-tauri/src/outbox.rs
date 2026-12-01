@@ -384,16 +384,19 @@ pub(super) async fn create_moment_draft(
     run_local(state, move |app| {
         let images = image_asset_ids.unwrap_or_default();
         if let Some(video) = video_asset_id {
-            if images.len() != 1 { return Err(AppError::new("INVALID_ARGUMENT", "视频动态需要一张封面")); }
-            return app.create_video_moment_local(&account_id, &text, &video, &images[0], visibility, &idempotency_key);
+            if images.len() != 1 {
+                return Err(AppError::new("INVALID_ARGUMENT", "视频动态需要一张封面"));
+            }
+            return app.create_video_moment_local(
+                &account_id,
+                &text,
+                &video,
+                &images[0],
+                visibility,
+                &idempotency_key,
+            );
         }
-        app.create_moment_local(
-            &account_id,
-            &text,
-            &images,
-            visibility,
-            &idempotency_key,
-        )
+        app.create_moment_local(&account_id, &text, &images, visibility, &idempotency_key)
     })
     .await
 }

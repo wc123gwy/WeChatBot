@@ -108,10 +108,17 @@ pub struct LiveGroupPin {
 }
 impl LiveGroupPin {
     pub fn valid(&self) -> bool {
-        self.server_id.parse::<u64>().ok().is_some_and(|n| n!=0 && n.to_string()==self.server_id)
+        self.server_id
+            .parse::<u64>()
+            .ok()
+            .is_some_and(|n| n != 0 && n.to_string() == self.server_id)
     }
 }
-impl Drop for LiveGroupPin {fn drop(&mut self) {self.server_id.zeroize();}}
+impl Drop for LiveGroupPin {
+    fn drop(&mut self) {
+        self.server_id.zeroize();
+    }
+}
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LiveGroupWindow {
@@ -134,8 +141,11 @@ impl LiveGroupWindow {
             || !self.readonly_shm
             || self.rows.len() > LIVE_GROUP_MAX_ROWS
             || self.cached_pins.as_ref().is_some_and(|pins| {
-                let mut ids=std::collections::BTreeSet::new();
-                pins.len()>64 || pins.iter().any(|p| !p.valid() || !ids.insert(p.server_id.as_str()))
+                let mut ids = std::collections::BTreeSet::new();
+                pins.len() > 64
+                    || pins
+                        .iter()
+                        .any(|p| !p.valid() || !ids.insert(p.server_id.as_str()))
             })
             || (self.has_more && self.rows.len() != LIVE_GROUP_MAX_ROWS)
             || self

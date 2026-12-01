@@ -36,7 +36,7 @@ fn subblocks(bytes: &[u8], at: &mut usize) -> AppResult<()> {
 }
 // Validate the complete envelope and cumulative work before LZW decoding.
 // A decoder may stop at the first trailer; appended payloads are not accepted.
-fn envelope(bytes: &[u8], max_bytes:usize, max_edge:u16) -> AppResult<()> {
+fn envelope(bytes: &[u8], max_bytes: usize, max_edge: u16) -> AppResult<()> {
     if bytes.len() < 14
         || bytes.len() > max_bytes
         || !matches!(bytes.get(..6), Some(b"GIF87a" | b"GIF89a"))
@@ -107,11 +107,28 @@ pub fn inspect_gif(name: &str, bytes: &[u8]) -> AppResult<EmoticonInfo> {
     inspect(bytes, MAX_EMOTICON_BYTES, 1024, None)
 }
 /// Article images are not limited to the small native sending sticker format.
-pub fn inspect_article_gif(bytes:&[u8],cancel:&std::sync::atomic::AtomicBool)->AppResult<EmoticonInfo>{
-    inspect(bytes,crate::image::MAX_IMAGE_BYTES,4096,Some(cancel)).map_err(|e|if e.code=="QUERY_CANCELED"{e}else{AppError::new("ARTICLE_GIF_INVALID","文章GIF不完整或超过8MiB、4096边长、120帧、60秒或3200万解码像素")})
+pub fn inspect_article_gif(
+    bytes: &[u8],
+    cancel: &std::sync::atomic::AtomicBool,
+) -> AppResult<EmoticonInfo> {
+    inspect(bytes, crate::image::MAX_IMAGE_BYTES, 4096, Some(cancel)).map_err(|e| {
+        if e.code == "QUERY_CANCELED" {
+            e
+        } else {
+            AppError::new(
+                "ARTICLE_GIF_INVALID",
+                "文章GIF不完整或超过8MiB、4096边长、120帧、60秒或3200万解码像素",
+            )
+        }
+    })
 }
-fn inspect(bytes:&[u8], max_bytes:usize, max_edge:u16, cancel:Option<&std::sync::atomic::AtomicBool>)->AppResult<EmoticonInfo>{
-    envelope(bytes,max_bytes,max_edge)?;
+fn inspect(
+    bytes: &[u8],
+    max_bytes: usize,
+    max_edge: u16,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> AppResult<EmoticonInfo> {
+    envelope(bytes, max_bytes, max_edge)?;
     let mut options = gif::DecodeOptions::new();
     options.set_color_output(gif::ColorOutput::RGBA);
     options.set_memory_limit(gif::MemoryLimit::Bytes(
@@ -129,7 +146,9 @@ fn inspect(bytes:&[u8], max_bytes:usize, max_edge:u16, cancel:Option<&std::sync:
         duration_ms: 0,
     };
     while let Some(frame) = decoder.read_next_frame().map_err(|_| invalid())? {
-        if cancel.is_some_and(|c|c.load(std::sync::atomic::Ordering::SeqCst)){return Err(AppError::new("QUERY_CANCELED","图片读取已取消"));}
+        if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst)) {
+            return Err(AppError::new("QUERY_CANCELED", "图片读取已取消"));
+        }
         info.frames += 1;
         info.duration_ms += u64::from(frame.delay.max(1)) * 10;
         if info.frames > 120 || info.duration_ms > 60_000 {

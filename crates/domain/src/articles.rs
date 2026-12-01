@@ -6,13 +6,31 @@ use html5ever::tokenizer::{
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 pub const MAX_ARTICLE_HTML: usize = 4 * 1024 * 1024;
-pub fn image_url(value:&str)->AppResult<String>{
-    let invalid=||AppError::new("ARTICLE_IMAGE_URL_INVALID","文章图片地址不属于微信图片服务");
-    let mut url=url::Url::parse(value).map_err(|_|invalid())?;
-    if url.scheme()!="https"||!matches!(url.host_str(),Some("mmbiz.qpic.cn"|"mmbiz.qlogo.cn"))||url.port().is_some()||!url.username().is_empty()||url.password().is_some()||value.len()>4096{return Err(invalid());}
-    url.set_fragment(None);Ok(url.into())
+pub fn image_url(value: &str) -> AppResult<String> {
+    let invalid = || {
+        AppError::new(
+            "ARTICLE_IMAGE_URL_INVALID",
+            "文章图片地址不属于微信图片服务",
+        )
+    };
+    let mut url = url::Url::parse(value).map_err(|_| invalid())?;
+    if url.scheme() != "https"
+        || !matches!(url.host_str(), Some("mmbiz.qpic.cn" | "mmbiz.qlogo.cn"))
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || value.len() > 4096
+    {
+        return Err(invalid());
+    }
+    url.set_fragment(None);
+    Ok(url.into())
 }
-pub struct ArticleImageBytes {pub bytes:zeroize::Zeroizing<Vec<u8>>,pub mime:String,pub extension:String}
+pub struct ArticleImageBytes {
+    pub bytes: zeroize::Zeroizing<Vec<u8>>,
+    pub mime: String,
+    pub extension: String,
+}
 pub fn canonical_url(value: &str) -> AppResult<String> {
     let invalid = || AppError::new("INVALID_ARGUMENT", "请输入有效的微信公众号文章链接");
     if value.len() > 4096 {
@@ -328,18 +346,55 @@ mod tests {
 
 /// Validate every frame before retaining a public WebP image. The browser can
 /// play the original animation; it is never flattened into a misleading still.
-pub fn validate_webp(bytes:&[u8],cancel:&std::sync::atomic::AtomicBool)->AppResult<()> {
+pub fn validate_webp(bytes: &[u8], cancel: &std::sync::atomic::AtomicBool) -> AppResult<()> {
     use std::sync::atomic::Ordering;
-    let invalid=||AppError::new("ARTICLE_WEBP_INVALID","WebP图片不完整或超过8MiB、4096边长、120帧、60秒或3200万解码像素");
-    if bytes.len()<20||bytes.len()>crate::image::MAX_IMAGE_BYTES||bytes.get(..4)!=Some(b"RIFF")||bytes.get(8..12)!=Some(b"WEBP")||u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize+8!=bytes.len(){return Err(invalid());}
-    let mut decoder=image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).map_err(|_|invalid())?;
-    decoder.set_memory_limit(32*1024*1024);let (w,h)=decoder.dimensions();let frames=decoder.num_frames().max(1);
-    if w==0||h==0||w>4096||h>4096||u64::from(w)*u64::from(h)>crate::image::MAX_IMAGE_PIXELS||frames>120||u64::from(w)*u64::from(h)*u64::from(frames)>32_000_000{return Err(invalid());}
-    let size=decoder.output_buffer_size().filter(|n|*n<=16*1024*1024).ok_or_else(invalid)?;
-    let mut buffer=zeroize::Zeroizing::new(vec![0u8;size]);let mut duration=0u64;
+    let invalid = || {
+        AppError::new(
+            "ARTICLE_WEBP_INVALID",
+            "WebP图片不完整或超过8MiB、4096边长、120帧、60秒或3200万解码像素",
+        )
+    };
+    if bytes.len() < 20
+        || bytes.len() > crate::image::MAX_IMAGE_BYTES
+        || bytes.get(..4) != Some(b"RIFF")
+        || bytes.get(8..12) != Some(b"WEBP")
+        || u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize + 8 != bytes.len()
+    {
+        return Err(invalid());
+    }
+    let mut decoder =
+        image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).map_err(|_| invalid())?;
+    decoder.set_memory_limit(32 * 1024 * 1024);
+    let (w, h) = decoder.dimensions();
+    let frames = decoder.num_frames().max(1);
+    if w == 0
+        || h == 0
+        || w > 4096
+        || h > 4096
+        || u64::from(w) * u64::from(h) > crate::image::MAX_IMAGE_PIXELS
+        || frames > 120
+        || u64::from(w) * u64::from(h) * u64::from(frames) > 32_000_000
+    {
+        return Err(invalid());
+    }
+    let size = decoder
+        .output_buffer_size()
+        .filter(|n| *n <= 16 * 1024 * 1024)
+        .ok_or_else(invalid)?;
+    let mut buffer = zeroize::Zeroizing::new(vec![0u8; size]);
+    let mut duration = 0u64;
     for _ in 0..frames {
-        if cancel.load(Ordering::SeqCst){return Err(AppError::new("QUERY_CANCELED","图片读取已取消"));}
-        if decoder.is_animated(){duration+=u64::from(decoder.read_frame(&mut buffer).map_err(|_|invalid())?);if duration>60000{return Err(invalid());}}
-        else{decoder.read_image(&mut buffer).map_err(|_|invalid())?;}
-    }Ok(())
+        if cancel.load(Ordering::SeqCst) {
+            return Err(AppError::new("QUERY_CANCELED", "图片读取已取消"));
+        }
+        if decoder.is_animated() {
+            duration += u64::from(decoder.read_frame(&mut buffer).map_err(|_| invalid())?);
+            if duration > 60000 {
+                return Err(invalid());
+            }
+        } else {
+            decoder.read_image(&mut buffer).map_err(|_| invalid())?;
+        }
+    }
+    Ok(())
 }

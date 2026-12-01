@@ -94,7 +94,10 @@ async fn background_native_settings_through_real_tcp_http_and_mcp() {
     app.enable_api(true);
     let principal = app.authenticate(&token.secret).unwrap();
     let initial = app.wechat_settings_read(&principal, &account.id).unwrap();
-    assert_eq!(initial.build.version, std::env::var("WERC_SETTINGS_EXPECT_VERSION").unwrap_or_else(|_|"4.1.15.13".into()));
+    assert_eq!(
+        initial.build.version,
+        std::env::var("WERC_SETTINGS_EXPECT_VERSION").unwrap_or_else(|_| "4.1.15.13".into())
+    );
     assert_eq!(initial.values.len(), 3);
     let restore = Restore {
         app: app.clone(),
@@ -192,7 +195,12 @@ async fn background_native_settings_through_real_tcp_http_and_mcp() {
             .all(|(a, b)| a.key == b.key && a.value == b.value)
     );
     let report = json!({"schema_version":1,"transport":"loopback TCP HTTP and MCP","core":initial.build,"checks":checks,"all_original_values_restored":true,"messages_sent":false,"foreground_operations":false});
-    let out = std::env::var_os("WERC_SETTINGS_RESULT").map(std::path::PathBuf::from).unwrap_or_else(||std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/settings-native-research/live-api-result.json"));
+    let out = std::env::var_os("WERC_SETTINGS_RESULT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/settings-native-research/live-api-result.json")
+        });
     std::fs::write(out, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
     server.abort();
     drop(restore);

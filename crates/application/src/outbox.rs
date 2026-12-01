@@ -54,7 +54,9 @@ fn payload_kind(payload: &TextSendPayload) -> AppResult<(&'static str, u32)> {
         {
             return Err(corrupt());
         }
-        if moment.video.is_some() { return Ok(("video-moment-request", 12)); }
+        if moment.video.is_some() {
+            return Ok(("video-moment-request", 12));
+        }
         if moment.interaction.is_some() {
             return Ok(("moment-interaction-request", 11));
         }
@@ -188,7 +190,11 @@ impl Application {
         let key = self.outbox_secret(account)?;
         Self::send_digest_with_key(&key, kind, value)
     }
-    pub(crate) fn send_digest_with_key<T: Serialize>(key: &[u8], kind: &str, value: &T) -> AppResult<String> {
+    pub(crate) fn send_digest_with_key<T: Serialize>(
+        key: &[u8],
+        kind: &str,
+        value: &T,
+    ) -> AppResult<String> {
         let bytes = encode(&(kind, value))?;
         let mut mac =
             <Hmac<Sha256> as Mac>::new_from_slice(key).map_err(|_| AppError::internal())?;
@@ -417,20 +423,36 @@ impl Application {
         Ok(encoded)
     }
     fn require_send_features(&self, payload: &TextSendPayload) -> AppResult<()> {
-        let mut ids=Vec::new();
-        if !payload.mentions.is_empty() {ids.push("messages.send_mentions");}
-        if payload.quote.is_some() {ids.push("messages.send_quote");}
-        if let Some(moment)=&payload.moment {
-            if let Some(action)=&moment.interaction {
+        let mut ids = Vec::new();
+        if !payload.mentions.is_empty() {
+            ids.push("messages.send_mentions");
+        }
+        if payload.quote.is_some() {
+            ids.push("messages.send_quote");
+        }
+        if let Some(moment) = &payload.moment {
+            if let Some(action) = &moment.interaction {
                 ids.push("moments.interact");
-                if matches!(action.action,MomentActionKind::Reply) {ids.push("moments.reply");}
-            }else{ids.push("moments.publish");}
+                if matches!(action.action, MomentActionKind::Reply) {
+                    ids.push("moments.reply");
+                }
+            } else {
+                ids.push("moments.publish");
+            }
         }
         if !ids.is_empty() {
             for capability in self.provider.capabilities() {
-                if ids.contains(&capability.id.as_str()) && matches!(capability.availability,
-                    werc_domain::capability::Availability::Blocked|werc_domain::capability::Availability::Unsupported) {
-                    return Err(AppError::new("NATIVE_FEATURE_UNAVAILABLE",&capability.reason));
+                if ids.contains(&capability.id.as_str())
+                    && matches!(
+                        capability.availability,
+                        werc_domain::capability::Availability::Blocked
+                            | werc_domain::capability::Availability::Unsupported
+                    )
+                {
+                    return Err(AppError::new(
+                        "NATIVE_FEATURE_UNAVAILABLE",
+                        &capability.reason,
+                    ));
                 }
             }
         }
@@ -593,11 +615,18 @@ impl Application {
         p.require_account(account)?;
         self.repository.send_status(account, id)
     }
-    pub fn send_local_record_status(&self, p:&Principal, account:&str, id:&str) -> AppResult<Option<LocalRecordStatus>> {
-        let status=self.send_status(p,account,id)?;
-        let (metadata,payload)=self.decrypt_send(account,id)?;
-        if metadata!=status.metadata {return Err(corrupt());}
-        self.send_local_record(&status,&payload)
+    pub fn send_local_record_status(
+        &self,
+        p: &Principal,
+        account: &str,
+        id: &str,
+    ) -> AppResult<Option<LocalRecordStatus>> {
+        let status = self.send_status(p, account, id)?;
+        let (metadata, payload) = self.decrypt_send(account, id)?;
+        if metadata != status.metadata {
+            return Err(corrupt());
+        }
+        self.send_local_record(&status, &payload)
     }
     pub fn approve_text_send_local(
         &self,
@@ -700,7 +729,9 @@ impl Application {
         let (_, payload) = self.decrypt_send(account, &existing.metadata.id)?;
         let same_target = if matches!(
             &content,
-            ClientContent::Moment(..) | ClientContent::MomentAction(..) | ClientContent::MomentVideo(..)
+            ClientContent::Moment(..)
+                | ClientContent::MomentAction(..)
+                | ClientContent::MomentVideo(..)
         ) {
             payload.context.target_id == payload.context.sender_id
         } else {
@@ -709,10 +740,14 @@ impl Application {
         let same = same_target
             && match content {
                 ClientContent::MomentVideo(text, video, cover, visibility) => {
-                    existing.metadata.schema_version == 12 && payload.text == text
-                        && payload.moment.as_ref().is_some_and(|m| m.visibility == visibility
-                            && m.video.as_ref().is_some_and(|v| v.file.asset_id == video)
-                            && m.images.len() == 1 && m.images[0].asset_id == cover)
+                    existing.metadata.schema_version == 12
+                        && payload.text == text
+                        && payload.moment.as_ref().is_some_and(|m| {
+                            m.visibility == visibility
+                                && m.video.as_ref().is_some_and(|v| v.file.asset_id == video)
+                                && m.images.len() == 1
+                                && m.images[0].asset_id == cover
+                        })
                 }
                 ClientContent::MomentAction(text, action) => {
                     existing.metadata.schema_version == 11
@@ -1083,10 +1118,18 @@ impl Application {
             } else if let Some(moment) = &payload.moment {
                 if let Some(asset) = &moment.video {
                     let bytes = video.as_ref().ok_or_else(corrupt)?;
-                    return self.provider.submit_video_moment(MomentVideoSubmission {
-                        submission, video: asset, bytes: &bytes.bytes,
-                        cover: MomentImage { asset: &moment.images[0], png: &moment_images[0] },
-                    }, moment.visibility);
+                    return self.provider.submit_video_moment(
+                        MomentVideoSubmission {
+                            submission,
+                            video: asset,
+                            bytes: &bytes.bytes,
+                            cover: MomentImage {
+                                asset: &moment.images[0],
+                                png: &moment_images[0],
+                            },
+                        },
+                        moment.visibility,
+                    );
                 }
                 let images = moment
                     .images
@@ -1147,16 +1190,26 @@ impl Application {
             Ok(Ok(receipt)) => match self.save_send_receipt(&status, receipt) {
                 Ok(value) => Ok(value),
                 Err(error) => {
-                    self.repository.mark_send_unknown(account, id, &attempt, &error.code)?;
+                    self.repository
+                        .mark_send_unknown(account, id, &attempt, &error.code)?;
                     Err(error)
                 }
             },
-            Ok(Err(error)) => self.repository.mark_send_unknown(account, id, &attempt, &error.code),
-            Err(_) => self.repository.mark_send_unknown(account, id, &attempt, "PROVIDER_SUBMIT_PANIC"),
+            Ok(Err(error)) => self
+                .repository
+                .mark_send_unknown(account, id, &attempt, &error.code),
+            Err(_) => {
+                self.repository
+                    .mark_send_unknown(account, id, &attempt, "PROVIDER_SUBMIT_PANIC")
+            }
         }
     }
     fn record_pre_submit_error(&self, account: &str, id: &str, e: &AppError) -> AppResult<()> {
-        if !(matches!(e.code.as_str(), "BUSY" | "SEND_NOT_DUE" | "NATIVE_NOT_CONNECTED" | "NATIVE_DISCONNECTED") || e.code == "INVALID_TRANSITION") {
+        if !(matches!(
+            e.code.as_str(),
+            "BUSY" | "SEND_NOT_DUE" | "NATIVE_NOT_CONNECTED" | "NATIVE_DISCONNECTED"
+        ) || e.code == "INVALID_TRANSITION")
+        {
             match self.repository.fail_send(account, id, &e.code) {
                 Ok(_) => (),
                 Err(transition) if transition.code == "INVALID_TRANSITION" => (),
@@ -1166,13 +1219,22 @@ impl Application {
         Ok(())
     }
     pub fn run_send_once_local(&self) -> AppResult<bool> {
-        let Ok(_work) = self.begin_background_work() else { return Ok(false); };
+        let Ok(_work) = self.begin_background_work() else {
+            return Ok(false);
+        };
         let Some(status) = self.repository.next_queued_send()? else {
             return Ok(false);
         };
         match self.execute_send_local(&status.metadata.account_id, &status.metadata.id) {
             Ok(_) => Ok(true),
-            Err(e) if matches!(e.code.as_str(), "BUSY" | "SEND_NOT_DUE" | "NATIVE_NOT_CONNECTED" | "NATIVE_DISCONNECTED") => Ok(false),
+            Err(e)
+                if matches!(
+                    e.code.as_str(),
+                    "BUSY" | "SEND_NOT_DUE" | "NATIVE_NOT_CONNECTED" | "NATIVE_DISCONNECTED"
+                ) =>
+            {
+                Ok(false)
+            }
             Err(e) => Err(e),
         }
     }

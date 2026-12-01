@@ -1,5 +1,5 @@
+mod articles;
 mod backfill;
-mod wechat_settings;
 mod bot;
 mod bot_send;
 mod browse;
@@ -13,18 +13,18 @@ mod files;
 mod groups;
 mod images;
 mod library;
-mod articles;
 mod live_calendar;
 mod live_export;
 mod live_search;
 mod mcp;
+mod message_preservation;
 mod moments;
 mod outbox;
 mod receive;
-mod message_preservation;
 mod send_text;
 mod sessions;
 mod special_records;
+mod wechat_settings;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Multipart, Path, Query, Request, State},
@@ -60,7 +60,10 @@ impl From<AppError> for ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let mut error = self.0;
-        if matches!(error.code.as_str(), "BUSY" | "RECEIVED_MEDIA_BUSY" | "UPDATE_IN_PROGRESS") {
+        if matches!(
+            error.code.as_str(),
+            "BUSY" | "RECEIVED_MEDIA_BUSY" | "UPDATE_IN_PROGRESS"
+        ) {
             error.retryable = true;
         }
         let status = match error.code.as_str() {
@@ -77,12 +80,18 @@ impl IntoResponse for ApiError {
             | "NATIVE_BRIDGE_RESTART_REQUIRED" => StatusCode::CONFLICT,
             "NOT_FOUND" | "OUTBOX_NOT_FOUND" | "RECEIVED_MEDIA_NOT_FOUND" => StatusCode::NOT_FOUND,
             "FORBIDDEN" | "ORIGIN_REJECTED" => StatusCode::FORBIDDEN,
-            "API_PAUSED" | "UPDATE_IN_PROGRESS" | "NATIVE_DISCONNECTED" | "NATIVE_NOT_CONNECTED" | "NATIVE_COMPONENT_UNAVAILABLE" => {
-                StatusCode::SERVICE_UNAVAILABLE
-            }
-            "WECHAT_SETTINGS_UNAVAILABLE" | "NATIVE_FEATURE_UNAVAILABLE" | "NATIVE_ADAPTER_PENDING" | "NATIVE_BUILD_UNSUPPORTED" | "CAPABILITY_NOT_IMPLEMENTED" | "LIVE_QUERY_UNAVAILABLE" | "SCHEDULING_UNAVAILABLE" => {
-                StatusCode::NOT_IMPLEMENTED
-            }
+            "API_PAUSED"
+            | "UPDATE_IN_PROGRESS"
+            | "NATIVE_DISCONNECTED"
+            | "NATIVE_NOT_CONNECTED"
+            | "NATIVE_COMPONENT_UNAVAILABLE" => StatusCode::SERVICE_UNAVAILABLE,
+            "WECHAT_SETTINGS_UNAVAILABLE"
+            | "NATIVE_FEATURE_UNAVAILABLE"
+            | "NATIVE_ADAPTER_PENDING"
+            | "NATIVE_BUILD_UNSUPPORTED"
+            | "CAPABILITY_NOT_IMPLEMENTED"
+            | "LIVE_QUERY_UNAVAILABLE"
+            | "SCHEDULING_UNAVAILABLE" => StatusCode::NOT_IMPLEMENTED,
             "INVALID_ARGUMENT"
             | "INVALID_EXECUTABLE"
             | "LIVE_QUERY_INVALID"
@@ -173,12 +182,18 @@ pub fn router(application: Arc<Application>) -> Router {
 
 fn api_routes(state: ApiState) -> Router<ApiState> {
     Router::new()
-        .route("/wechat/settings/capabilities", get(wechat_settings::capabilities))
+        .route(
+            "/wechat/settings/capabilities",
+            get(wechat_settings::capabilities),
+        )
         .route("/wechat/settings/read", post(wechat_settings::read))
         .route("/wechat/settings/plan", post(wechat_settings::plan))
         .route("/wechat/settings/apply", post(wechat_settings::apply))
         .route("/wechat/settings/changes", get(wechat_settings::changes))
-        .route("/wechat/settings/changes/{id}/restore", post(wechat_settings::restore))
+        .route(
+            "/wechat/settings/changes/{id}/restore",
+            post(wechat_settings::restore),
+        )
         .route("/messages/live/emoticon", post(emoticon::live_save))
         .route("/messages/emoticon/cancel", post(emoticon::cancel))
         .route(
@@ -302,7 +317,10 @@ fn api_routes(state: ApiState) -> Router<ApiState> {
         .route("/exports/messages", get(export_history))
         .route("/outbox", get(outbox::list))
         .route("/outbox/history", get(outbox::history))
-        .route("/outbox/{outbox_id}/local-record", get(outbox::local_record))
+        .route(
+            "/outbox/{outbox_id}/local-record",
+            get(outbox::local_record),
+        )
         .route(
             "/outbox/{outbox_id}",
             get(outbox::status).delete(outbox::cancel),
@@ -956,8 +974,15 @@ async fn publish(
             if input.image_asset_ids.len() != 1 {
                 return Err(AppError::new("INVALID_ARGUMENT", "视频动态需要一张封面"));
             }
-            return app.create_video_moment(&principal, &input.account_id, &input.text,
-                video, &input.image_asset_ids[0], input.visibility, &key);
+            return app.create_video_moment(
+                &principal,
+                &input.account_id,
+                &input.text,
+                video,
+                &input.image_asset_ids[0],
+                input.visibility,
+                &key,
+            );
         }
         app.create_moment(
             &principal,

@@ -31,7 +31,9 @@ impl Drop for RecordDetail {
     fn drop(&mut self) {
         self.title.zeroize();
         self.text.zeroize();
-        for value in self.fields.values_mut() { value.zeroize(); }
+        for value in self.fields.values_mut() {
+            value.zeroize();
+        }
         self.url.zeroize();
     }
 }
@@ -56,15 +58,17 @@ pub fn extract(kind: u32, body: &str) -> Result<Option<RecordDetail>, &'static s
         return Err(INVALID);
     }
     if kind == 37 {
-        let (text,fields)=crate::special_records::request_detail(body).ok_or(INVALID)?;
-        let mut detail=RecordDetail::new(RecordKind::FriendRequest,"好友验证记录",&text);
-        detail.fields=fields;
+        let (text, fields) = crate::special_records::request_detail(body).ok_or(INVALID)?;
+        let mut detail = RecordDetail::new(RecordKind::FriendRequest, "好友验证记录", &text);
+        detail.fields = fields;
         return Ok(Some(detail));
     }
     if matches!(kind, 10000 | 10002) {
         if body.trim_start().starts_with('<') {
             let root = document(body)?;
-            if root.name != "sysmsg" { return Err(INVALID); }
+            if root.name != "sysmsg" {
+                return Err(INVALID);
+            }
             if let Some(revoke) = root.child("revokemsg")? {
                 let mut detail =
                     RecordDetail::new(RecordKind::Revoke, "撤回通知", revoke.value("replacemsg")?);
@@ -205,19 +209,31 @@ mod tests {
     use super::*;
     #[test]
     fn friend_requests_share_strict_root_validation_and_never_expose_tickets() {
-        let xml="<msg fromusername='owned-peer' fromnickname='自动化测试' content='验证 &amp; 说明' scene='6' opcode='2' status='0' ticket='not-public' encryptusername='private-name'/>";
-        let detail=extract(37,xml).unwrap().unwrap();
-        assert_eq!(detail.kind,RecordKind::FriendRequest);
-        assert_eq!(detail.text,"验证 & 说明");
-        assert_eq!(detail.fields["验证操作原码"],"2");
-        assert_eq!(crate::special_records::request_text(xml).as_deref(),Some("验证 & 说明"));
-        let public=serde_json::to_string(&detail).unwrap();
+        let xml = "<msg fromusername='owned-peer' fromnickname='自动化测试' content='验证 &amp; 说明' scene='6' opcode='2' status='0' ticket='not-public' encryptusername='private-name'/>";
+        let detail = extract(37, xml).unwrap().unwrap();
+        assert_eq!(detail.kind, RecordKind::FriendRequest);
+        assert_eq!(detail.text, "验证 & 说明");
+        assert_eq!(detail.fields["验证操作原码"], "2");
+        assert_eq!(
+            crate::special_records::request_text(xml).as_deref(),
+            Some("验证 & 说明")
+        );
+        let public = serde_json::to_string(&detail).unwrap();
         assert!(!public.contains("not-public") && !public.contains("private-name"));
-        for bad in ["<root><msg content='wrong-root'/></root>","<msg content='one'/><msg content='two'/>","<msg content='one' content='two'/>","<msg content='truncated'>","<!DOCTYPE msg [<!ENTITY e 'secret'>]><msg content='&e;'/>"] {
-            assert!(extract(37,bad).is_err(),"{bad}");
+        for bad in [
+            "<root><msg content='wrong-root'/></root>",
+            "<msg content='one'/><msg content='two'/>",
+            "<msg content='one' content='two'/>",
+            "<msg content='truncated'>",
+            "<!DOCTYPE msg [<!ENTITY e 'secret'>]><msg content='&e;'/>",
+        ] {
+            assert!(extract(37, bad).is_err(), "{bad}");
             assert!(crate::special_records::request_text(bad).is_none());
         }
-        assert_eq!(extract(37,"自动化测试：纯文字申请").unwrap().unwrap().text,"自动化测试：纯文字申请");
+        assert_eq!(
+            extract(37, "自动化测试：纯文字申请").unwrap().unwrap().text,
+            "自动化测试：纯文字申请"
+        );
     }
     #[test]
     fn typed_records_do_not_expose_payment_credentials_or_guess_paid_state() {

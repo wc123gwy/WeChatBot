@@ -10,20 +10,57 @@ pub struct KeyScanControl<'a> {
 impl KeyScanControl<'_> {
     pub fn check(&self) -> AppResult<()> {
         if self.cancel.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(AppError::new("QUERY_CANCELED", "取钥已取消，未保存本次候选"));
+            return Err(AppError::new(
+                "QUERY_CANCELED",
+                "取钥已取消，未保存本次候选",
+            ));
         }
         if std::time::Instant::now() >= self.deadline {
-            return Err(AppError::new("KEY_SCAN_LIMIT", "取钥扫描已达到所选时间上限"));
+            return Err(AppError::new(
+                "KEY_SCAN_LIMIT",
+                "取钥扫描已达到所选时间上限",
+            ));
         }
         Ok(())
     }
 }
 
 pub trait Repository: Send + Sync {
-    fn settings_change_by_key(&self,_account:&str,_creator:&str,_digest:&str)->AppResult<Option<werc_domain::wechat_settings::SettingsChange>> { Ok(None) }
-    fn settings_change_save(&self,_change:&werc_domain::wechat_settings::SettingsChange)->AppResult<()> { Err(AppError::new("SETTINGS_STORE_UNAVAILABLE","设置变更记录存储未装配")) }
-    fn settings_changes(&self,_account:&str,_before:Option<i64>,_limit:u32)->AppResult<Vec<(i64,werc_domain::wechat_settings::SettingsChange)>> { Err(AppError::new("SETTINGS_STORE_UNAVAILABLE","设置变更记录存储未装配")) }
-    fn settings_change(&self,_account:&str,_id:&str)->AppResult<Option<werc_domain::wechat_settings::SettingsChange>> { Ok(None) }
+    fn settings_change_by_key(
+        &self,
+        _account: &str,
+        _creator: &str,
+        _digest: &str,
+    ) -> AppResult<Option<werc_domain::wechat_settings::SettingsChange>> {
+        Ok(None)
+    }
+    fn settings_change_save(
+        &self,
+        _change: &werc_domain::wechat_settings::SettingsChange,
+    ) -> AppResult<()> {
+        Err(AppError::new(
+            "SETTINGS_STORE_UNAVAILABLE",
+            "设置变更记录存储未装配",
+        ))
+    }
+    fn settings_changes(
+        &self,
+        _account: &str,
+        _before: Option<i64>,
+        _limit: u32,
+    ) -> AppResult<Vec<(i64, werc_domain::wechat_settings::SettingsChange)>> {
+        Err(AppError::new(
+            "SETTINGS_STORE_UNAVAILABLE",
+            "设置变更记录存储未装配",
+        ))
+    }
+    fn settings_change(
+        &self,
+        _account: &str,
+        _id: &str,
+    ) -> AppResult<Option<werc_domain::wechat_settings::SettingsChange>> {
+        Ok(None)
+    }
     fn library_import(
         &self,
         _account: &str,
@@ -38,8 +75,17 @@ pub trait Repository: Send + Sync {
     ) -> AppResult<()> {
         Err(AppError::new("LIBRARY_UNAVAILABLE", "资料存储未装配"))
     }
-    fn backfill_digests(&self, account: &str, ids: &[String]) -> AppResult<std::collections::HashMap<String, String>>;
-    fn save_backfill(&self, documents: &[werc_domain::library::ProtectedDocument], connection: &werc_domain::library::DocumentConnection, seen: &[(String, String)]) -> AppResult<()>;
+    fn backfill_digests(
+        &self,
+        account: &str,
+        ids: &[String],
+    ) -> AppResult<std::collections::HashMap<String, String>>;
+    fn save_backfill(
+        &self,
+        documents: &[werc_domain::library::ProtectedDocument],
+        connection: &werc_domain::library::DocumentConnection,
+        seen: &[(String, String)],
+    ) -> AppResult<()>;
     fn library_get(
         &self,
         _account: &str,
@@ -259,7 +305,12 @@ pub trait Repository: Send + Sync {
     ) -> AppResult<werc_domain::outbox::SendStatus>;
     fn send_receipt(&self, account: &str, id: &str) -> AppResult<Option<Vec<u8>>>;
     fn cancel_send(&self, account: &str, id: &str) -> AppResult<werc_domain::outbox::SendStatus>;
-    fn fail_send(&self, account: &str, id: &str, code: &str) -> AppResult<werc_domain::outbox::SendStatus>;
+    fn fail_send(
+        &self,
+        account: &str,
+        id: &str,
+        code: &str,
+    ) -> AppResult<werc_domain::outbox::SendStatus>;
     fn mark_send_unknown(
         &self,
         account: &str,
@@ -311,8 +362,18 @@ pub trait Repository: Send + Sync {
     fn events(&self, after: i64, account: &str, limit: u32) -> AppResult<Vec<Event>>;
     fn bindings(&self) -> AppResult<Vec<ClientBinding>>;
     fn save_binding(&self, binding: &ClientBinding) -> AppResult<()>;
-    fn refresh_binding_preserving_key(&self, _old: &ClientBinding, _new: &ClientBinding, _old_key: Option<&[u8]>, _new_key: Option<&[u8]>, _revision: i64) -> AppResult<()> {
-        Err(AppError::new("CONNECTION_CHANGED", "当前存储不支持保留密钥更新绑定"))
+    fn refresh_binding_preserving_key(
+        &self,
+        _old: &ClientBinding,
+        _new: &ClientBinding,
+        _old_key: Option<&[u8]>,
+        _new_key: Option<&[u8]>,
+        _revision: i64,
+    ) -> AppResult<()> {
+        Err(AppError::new(
+            "CONNECTION_CHANGED",
+            "当前存储不支持保留密钥更新绑定",
+        ))
     }
     fn remove_binding(&self, account: &str) -> AppResult<()>;
     fn store_key(&self, binding: &ClientBinding, protected: &[u8]) -> AppResult<()>;
@@ -417,12 +478,52 @@ pub struct AutomaticMessageSources {
     pub databases: Vec<String>,
 }
 pub trait CapabilityProvider: Send + Sync {
-    fn wechat_settings_read(&self,_account:&str)->AppResult<werc_domain::wechat_settings::SettingsSnapshot> { Err(AppError::new("WECHAT_SETTINGS_UNAVAILABLE","当前构建没有已验证的后台原生设置能力")) }
-    fn wechat_settings_apply(&self,_account:&str,_target:&werc_domain::wechat_settings::SettingTarget,_epoch:&str)->AppResult<werc_domain::wechat_settings::SettingResult> { Err(AppError::new("WECHAT_SETTINGS_UNAVAILABLE","当前构建没有已验证的后台原生设置能力")) }
+    fn wechat_settings_read(
+        &self,
+        _account: &str,
+    ) -> AppResult<werc_domain::wechat_settings::SettingsSnapshot> {
+        Err(AppError::new(
+            "WECHAT_SETTINGS_UNAVAILABLE",
+            "当前构建没有已验证的后台原生设置能力",
+        ))
+    }
+    fn wechat_settings_apply(
+        &self,
+        _account: &str,
+        _target: &werc_domain::wechat_settings::SettingTarget,
+        _epoch: &str,
+    ) -> AppResult<werc_domain::wechat_settings::SettingResult> {
+        Err(AppError::new(
+            "WECHAT_SETTINGS_UNAVAILABLE",
+            "当前构建没有已验证的后台原生设置能力",
+        ))
+    }
     /// Release only this account's native session before deleting its local state.
-    fn disconnect_account(&self, _account: &str) -> AppResult<()> { Ok(()) }
-    fn recover_image_cache_key(&self,_account:&str,_sample:&[u8],_cancel:&std::sync::atomic::AtomicBool)->AppResult<werc_domain::connection::ImageCacheKey>{Err(AppError::new("IMAGE_KEY_UNAVAILABLE","当前提供方不支持图片密钥恢复"))}
-    fn decode_image_cache(&self,_sample:&[u8],_key:&werc_domain::connection::ImageCacheKey,_cancel:&std::sync::atomic::AtomicBool)->AppResult<zeroize::Zeroizing<Vec<u8>>>{Err(AppError::new("IMAGE_KEY_UNAVAILABLE","当前提供方不支持本地图片解码"))}
+    fn disconnect_account(&self, _account: &str) -> AppResult<()> {
+        Ok(())
+    }
+    fn recover_image_cache_key(
+        &self,
+        _account: &str,
+        _sample: &[u8],
+        _cancel: &std::sync::atomic::AtomicBool,
+    ) -> AppResult<werc_domain::connection::ImageCacheKey> {
+        Err(AppError::new(
+            "IMAGE_KEY_UNAVAILABLE",
+            "当前提供方不支持图片密钥恢复",
+        ))
+    }
+    fn decode_image_cache(
+        &self,
+        _sample: &[u8],
+        _key: &werc_domain::connection::ImageCacheKey,
+        _cancel: &std::sync::atomic::AtomicBool,
+    ) -> AppResult<zeroize::Zeroizing<Vec<u8>>> {
+        Err(AppError::new(
+            "IMAGE_KEY_UNAVAILABLE",
+            "当前提供方不支持本地图片解码",
+        ))
+    }
     fn asr_status(&self) -> AppResult<werc_domain::asr::AsrStatus> {
         Ok(werc_domain::asr::AsrStatus {
             available: false,
@@ -536,19 +637,50 @@ pub trait CapabilityProvider: Send + Sync {
             "未装配微信专项记录读取",
         ))
     }
-    fn fetch_article_image(&self,_account:&str,_url:&str,_cancel:&std::sync::atomic::AtomicBool)->AppResult<werc_domain::articles::ArticleImageBytes>{
-        Err(AppError::new("ARTICLE_IMAGE_UNAVAILABLE","未装配文章图片下载"))
+    fn fetch_article_image(
+        &self,
+        _account: &str,
+        _url: &str,
+        _cancel: &std::sync::atomic::AtomicBool,
+    ) -> AppResult<werc_domain::articles::ArticleImageBytes> {
+        Err(AppError::new(
+            "ARTICLE_IMAGE_UNAVAILABLE",
+            "未装配文章图片下载",
+        ))
     }
-    fn fetch_contact_avatar(&self,_account:&str,_url:&str,_cancel:&std::sync::atomic::AtomicBool)->AppResult<zeroize::Zeroizing<Vec<u8>>>{
-        Err(AppError::new("CONTACT_AVATAR_UNAVAILABLE","未装配联系人头像读取"))
+    fn fetch_contact_avatar(
+        &self,
+        _account: &str,
+        _url: &str,
+        _cancel: &std::sync::atomic::AtomicBool,
+    ) -> AppResult<zeroize::Zeroizing<Vec<u8>>> {
+        Err(AppError::new(
+            "CONTACT_AVATAR_UNAVAILABLE",
+            "未装配联系人头像读取",
+        ))
     }
-    fn article_history(&self, _account:&str, _publisher:&str, _cursor:Option<&str>, _cancel:&std::sync::atomic::AtomicBool)
-        ->AppResult<werc_domain::article_history::ArticleHistoryPage> {
-        Err(AppError::new("ARTICLE_NATIVE_UNAVAILABLE","请先连接已支持的微信原生通道"))
+    fn article_history(
+        &self,
+        _account: &str,
+        _publisher: &str,
+        _cursor: Option<&str>,
+        _cancel: &std::sync::atomic::AtomicBool,
+    ) -> AppResult<werc_domain::article_history::ArticleHistoryPage> {
+        Err(AppError::new(
+            "ARTICLE_NATIVE_UNAVAILABLE",
+            "请先连接已支持的微信原生通道",
+        ))
     }
-    fn fetch_article(&self, _account:&str, _url:&str, _cancel:&std::sync::atomic::AtomicBool)
-        ->AppResult<werc_domain::articles::Article> {
-        Err(AppError::new("ARTICLE_COMPONENT_UNAVAILABLE","未装配公众号文章读取组件"))
+    fn fetch_article(
+        &self,
+        _account: &str,
+        _url: &str,
+        _cancel: &std::sync::atomic::AtomicBool,
+    ) -> AppResult<werc_domain::articles::Article> {
+        Err(AppError::new(
+            "ARTICLE_COMPONENT_UNAVAILABLE",
+            "未装配公众号文章读取组件",
+        ))
     }
     /// Bulk readers may amortize database/process setup. Older providers retain normal pages.
     fn read_live_favorites(
@@ -885,9 +1017,15 @@ pub trait CapabilityProvider: Send + Sync {
             "当前提供方不能回查朋友圈互动；不会重新提交",
         ))
     }
-    fn submit_video_moment(&self, _s: werc_domain::outbox::MomentVideoSubmission<'_>,
-        _visibility: werc_domain::outbox::MomentVisibility) -> AppResult<werc_domain::outbox::SendReceipt> {
-        Err(AppError::new("CAPABILITY_NOT_IMPLEMENTED", "当前提供方不支持朋友圈视频发布"))
+    fn submit_video_moment(
+        &self,
+        _s: werc_domain::outbox::MomentVideoSubmission<'_>,
+        _visibility: werc_domain::outbox::MomentVisibility,
+    ) -> AppResult<werc_domain::outbox::SendReceipt> {
+        Err(AppError::new(
+            "CAPABILITY_NOT_IMPLEMENTED",
+            "当前提供方不支持朋友圈视频发布",
+        ))
     }
     fn submit_moment(
         &self,

@@ -1,30 +1,30 @@
 mod app_lock;
+mod article_jobs;
+mod articles;
 mod diagnostics;
-mod gpu;
 mod directory;
 mod export_file;
 mod export_jobs;
 mod favorites;
-mod library;
-mod articles;
-mod article_jobs;
-mod models;
+mod gpu;
 mod image_keys;
+mod library;
 mod message_preservation;
+mod models;
 mod moments;
 mod native;
 mod notifications;
 mod onboarding;
 mod outbox;
 mod preferences;
+mod profile_directory;
 mod save_dialog;
 mod special_records;
 mod startup;
-mod profile_directory;
 mod storage;
 mod storage_location;
-mod window_layout;
 mod updates;
+mod window_layout;
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use tauri::{
@@ -145,8 +145,8 @@ async fn run_local<T: Send + 'static>(
         let _work = application.begin_background_work()?;
         operation(&application)
     })
-        .await
-        .map_err(|_| AppError::internal())?
+    .await
+    .map_err(|_| AppError::internal())?
 }
 
 #[tauri::command]
@@ -341,8 +341,8 @@ async fn acquire_database_key(
     timeout_seconds: Option<u64>,
 ) -> Result<KeyStatus, AppError> {
     if let Some(request) = request_id {
-        use tauri::Emitter;
         use std::sync::atomic::{AtomicU64, Ordering};
+        use tauri::Emitter;
         return run_local(state, move |application| {
             let sequence = AtomicU64::new(0);
             let bytes_read = AtomicU64::new(0);
@@ -686,7 +686,7 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
     app.manage(preferences::PreferencesStore::open(directory.clone())?);
     app.manage(diagnostics::Diagnostics::new(directory.clone()));
     diagnostics::install_panic_hook(app.clone());
-    diagnostics::event(app,"lifecycle","STARTING",None);
+    diagnostics::event(app, "lifecycle", "STARTING", None);
     app.manage(app_lock::AppLock::open(directory.clone())?);
     app.manage(notifications::Notifications::default());
     app.manage(models::Models::default());
@@ -723,7 +723,12 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
     application.recover_local_tasks()?;
     application.recover_sends_local()?;
     export_jobs::recover(&application)?;
-    article_jobs::start(application.clone(),app.path().download_dir()?,app.config().identifier != "local.werc.mon3trbot.smoke",app.clone());
+    article_jobs::start(
+        application.clone(),
+        app.path().download_dir()?,
+        app.config().identifier != "local.werc.mon3trbot.smoke",
+        app.clone(),
+    );
     export_jobs::start(
         application.clone(),
         app.path().download_dir()?,
@@ -737,6 +742,59 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
         server: Mutex::new(ServerState::default()),
         _instance_lock: instance_lock,
     });
+    let capture_handle = app.clone();
+    let capture_provider = native_provider.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut repaired_process = None;
+        let mut failed_process = None;
+        loop {
+            let connected_process = capture_provider
+                .status()
+                .ok()
+                .filter(|status| status.connected)
+                .and_then(|status| status.process_id);
+            let restricted = connected_process.is_some()
+                && werc_wechat_win::screen_capture::read().is_ok_and(|windows| {
+                    windows.iter().any(|window| {
+                        matches!(
+                            window.state,
+                            werc_wechat_win::screen_capture::ScreenCaptureState::Excluded
+                                | werc_wechat_win::screen_capture::ScreenCaptureState::MonitorOnly
+                        )
+                    })
+                });
+            if connected_process.is_some()
+                && (repaired_process != connected_process || restricted)
+            {
+                let handle = capture_handle.clone();
+                let result = match tauri::async_runtime::spawn_blocking(
+                    werc_wechat_win::screen_capture::repair,
+                )
+                .await
+                {
+                    Ok(result) => result,
+                    Err(_) => Err(werc_domain::AppError::internal()),
+                };
+                match result {
+                    Ok(_) => {
+                        repaired_process = connected_process;
+                        failed_process = None;
+                        diagnostics::event(&handle, "screen-capture", "AUTO_PROTECTED", None);
+                    }
+                    Err(error) => {
+                        if failed_process != connected_process {
+                            diagnostics::record(&handle, "screen-capture", &error);
+                            failed_process = connected_process;
+                        }
+                    }
+                }
+            } else if connected_process.is_none() {
+                repaired_process = None;
+                failed_process = None;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        }
+    });
     let recovery_application = application.clone();
     let recovery_handle = app.clone();
     let recovery_provider = native_provider.clone();
@@ -746,22 +804,24 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
             let handle = recovery_handle.clone();
             let provider = recovery_provider.clone();
             let _ = tauri::async_runtime::spawn_blocking(move || {
-                let Ok(_work) = worker.begin_background_work() else { return Ok(()); };
+                let Ok(_work) = worker.begin_background_work() else {
+                    return Ok(());
+                };
                 if let Some(account) = worker.current_connection_local()?.account_id {
                     if provider.status().is_ok_and(|status| {
                         status.connected && status.account_id.as_deref() == Some(account.as_str())
                     }) {
-                        // A disconnected account is expected between sessions. Connection attempts
-                        // have their own diagnostics; keep backfill errors for actual failures.
-                        if let Err(error) = worker.discover_backfill_sources_local(&account)
-                            && error.code != "NATIVE_NOT_CONNECTED"
-                        {
-                            diagnostics::record(&handle, "backfill", &error);
-                        }
-                        if let Err(error) = worker.step_backfill_local(&account)
-                            && error.code != "NATIVE_NOT_CONNECTED"
-                        {
-                            diagnostics::record(&handle, "backfill", &error);
+                        // Foreground reads take priority. BUSY is expected transient contention,
+                        // so the automatic worker silently yields and tries again next cycle.
+                        for result in [
+                            worker.discover_backfill_sources_local(&account),
+                            worker.step_backfill_local(&account).map(|_| ()),
+                        ] {
+                            if let Err(error) = result
+                                && !matches!(error.code.as_str(), "NATIVE_NOT_CONNECTED" | "BUSY")
+                            {
+                                diagnostics::record(&handle, "backfill", &error);
+                            }
                         }
                     }
                     if let Err(error) = worker.step_message_preservation_local(&account) {
@@ -785,7 +845,9 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
             let receiver = receiver_application.clone();
             let diagnostic_handle = receiver_handle.clone();
             let _ = tauri::async_runtime::spawn_blocking(move || {
-                let Ok(_work) = receiver.begin_background_work() else { return; };
+                let Ok(_work) = receiver.begin_background_work() else {
+                    return;
+                };
                 if let Ok(status) = provider.status()
                     && let Some(account) = status.account_id
                 {
@@ -825,12 +887,14 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
             let worker = task_application.clone();
             let handle = task_handle.clone();
             let _ = tauri::async_runtime::spawn_blocking(move || {
-                let Ok(_work) = worker.begin_background_work() else { return Ok(false); };
-                let started=std::time::Instant::now();
+                let Ok(_work) = worker.begin_background_work() else {
+                    return Ok(false);
+                };
+                let started = std::time::Instant::now();
                 let result = worker.run_local_task_once();
                 if matches!(result, Ok(true)) {
                     notifications::task_finished(&handle);
-                    diagnostics::event(&handle,"task","TASK_COMPLETED",Some(started.elapsed()));
+                    diagnostics::event(&handle, "task", "TASK_COMPLETED", Some(started.elapsed()));
                 }
                 if let Err(error) = &result {
                     diagnostics::record(&handle, "task", error);
@@ -843,7 +907,9 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
                 let repository = repository.clone();
                 let worker = task_application.clone();
                 let _ = tauri::async_runtime::spawn_blocking(move || {
-                    let Ok(_work) = worker.begin_background_work() else { return Ok(()); };
+                    let Ok(_work) = worker.begin_background_work() else {
+                        return Ok(());
+                    };
                     repository.purge_expired_audio()?;
                     repository.purge_expired_images()?;
                     repository.purge_expired_files()?;
@@ -862,9 +928,11 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
             let sender = application.clone();
             let handle = send_handle.clone();
             let send_result = tauri::async_runtime::spawn_blocking(move || {
-                let started=std::time::Instant::now();
+                let started = std::time::Instant::now();
                 let result = sender.run_send_once_local();
-                if matches!(result,Ok(true)){diagnostics::event(&handle,"send","SEND_PROCESSED",Some(started.elapsed()));}
+                if matches!(result, Ok(true)) {
+                    diagnostics::event(&handle, "send", "SEND_PROCESSED", Some(started.elapsed()));
+                }
                 if let Err(error) = &result {
                     diagnostics::record(&handle, "send", error);
                 }
@@ -876,7 +944,9 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
                 let reconciler = application.clone();
                 let cursor = receipt_cursor.clone();
                 if let Ok(Ok(next)) = tauri::async_runtime::spawn_blocking(move || {
-                    let Ok(_work) = reconciler.begin_background_work() else { return Ok(None); };
+                    let Ok(_work) = reconciler.begin_background_work() else {
+                        return Ok(None);
+                    };
                     let Some(account) = reconciler.current_connection_local()?.account_id else {
                         return Ok::<_, werc_domain::AppError>(None);
                     };
@@ -892,7 +962,11 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
                 }
             }
             if !matches!(send_result, Ok(Ok(true))) {
-                let _ = tokio::time::timeout(std::time::Duration::from_secs(1), application.wait_for_send()).await;
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_secs(1),
+                    application.wait_for_send(),
+                )
+                .await;
             }
         }
     });
@@ -935,12 +1009,30 @@ pub fn run() {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
                 let started = std::time::Instant::now();
-                let result = initialize(&handle).and_then(|_| { updates::signal_startup_result(true)?; Ok(()) }).map_err(|e| e.to_string());
-                if result.is_err() { let _ = updates::signal_startup_result(false); }
-                diagnostics::event(&handle,"lifecycle",if result.is_ok(){"STARTED"}else{"STARTUP_FAILED"},Some(started.elapsed()));
+                let result = initialize(&handle)
+                    .and_then(|_| {
+                        updates::signal_startup_result(true)?;
+                        Ok(())
+                    })
+                    .map_err(|e| e.to_string());
+                if result.is_err() {
+                    let _ = updates::signal_startup_result(false);
+                }
+                diagnostics::event(
+                    &handle,
+                    "lifecycle",
+                    if result.is_ok() {
+                        "STARTED"
+                    } else {
+                        "STARTUP_FAILED"
+                    },
+                    Some(started.elapsed()),
+                );
                 let ready = result.is_ok();
                 handle.state::<startup::Startup>().finish(result);
-                if ready { updates::start_automatic(handle); }
+                if ready {
+                    updates::start_automatic(handle);
+                }
             });
             Ok(())
         })
@@ -1030,6 +1122,8 @@ pub fn run() {
                 diagnostics::diagnostic_frontend_error,
                 diagnostics::diagnostic_log_storage,
                 diagnostics::clear_diagnostic_logs,
+                diagnostics::check_wechat_screen_capture,
+                diagnostics::repair_wechat_screen_capture,
                 diagnostics::diagnostic_report,
                 diagnostics::export_diagnostic_report,
                 app_lock::app_lock_status,
@@ -1265,7 +1359,9 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("WeRC 桌面初始化失败")
-        .run(|handle,event| {
-            if matches!(event,tauri::RunEvent::Exit){diagnostics::event(handle,"lifecycle","EXITED",None);}
+        .run(|handle, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                diagnostics::event(handle, "lifecycle", "EXITED", None);
+            }
         });
 }

@@ -270,11 +270,11 @@ impl Application {
             ));
         }
         let verified_group = row.payload.route.as_ref().is_some_and(|route| {
-            route.valid_for(&context.sender_id)
-                && route.conversation.ends_with("@chatroom")
+            route.valid_for(&context.sender_id) && route.conversation.ends_with("@chatroom")
         });
         let descriptor = werc_domain::received_media::image_descriptor_in_conversation(
-            &row.payload.message, verified_group,
+            &row.payload.message,
+            verified_group,
         )?;
         let bytes = self
             .provider

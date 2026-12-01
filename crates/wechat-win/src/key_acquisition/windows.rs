@@ -360,13 +360,29 @@ mod native {
         super::super::emoticon::check(cancel)?;
         Ok(bytes)
     }
-    pub(crate) fn acquire_image(installation:&ClientInstallation,pid:u32,sample:&[u8],cancel:&std::sync::atomic::AtomicBool)->AppResult<werc_domain::connection::ImageCacheKey>{
-        let current=crate::discovery::inspect(&installation.executable_path)?;
-        if current.sha256!=installation.sha256||current.id!=installation.id||current.version!="4.1.15.13"||current.architecture!="x86_64"{return Err(AppError::new("CONNECTION_CHANGED","当前微信构建与图片密钥适配不匹配"));}
-        let mut process=Process::open(pid,Path::new(&current.executable_path))?;
-        let regions=process.regions_kind(true)?;
-        let result=super::super::image::scan_image(&mut process,&regions,sample,cancel)?;
-        process.alive()?;crate::image_cache::check(cancel)?;Ok(result)
+    pub(crate) fn acquire_image(
+        installation: &ClientInstallation,
+        pid: u32,
+        sample: &[u8],
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> AppResult<werc_domain::connection::ImageCacheKey> {
+        let current = crate::discovery::inspect(&installation.executable_path)?;
+        if current.sha256 != installation.sha256
+            || current.id != installation.id
+            || current.version != "4.1.15.13"
+            || current.architecture != "x86_64"
+        {
+            return Err(AppError::new(
+                "CONNECTION_CHANGED",
+                "当前微信构建与图片密钥适配不匹配",
+            ));
+        }
+        let mut process = Process::open(pid, Path::new(&current.executable_path))?;
+        let regions = process.regions_kind(true)?;
+        let result = super::super::image::scan_image(&mut process, &regions, sample, cancel)?;
+        process.alive()?;
+        crate::image_cache::check(cancel)?;
+        Ok(result)
     }
     pub(crate) fn acquire(
         installation: &ClientInstallation,
@@ -374,11 +390,17 @@ mod native {
         database: &str,
     ) -> AppResult<AcquiredDatabaseKey> {
         let cancel = std::sync::atomic::AtomicBool::new(false);
-        let control = werc_application::ports::KeyScanControl { cancel: &cancel, deadline: Instant::now() + Duration::from_secs(30), progress: &|_| {} };
+        let control = werc_application::ports::KeyScanControl {
+            cancel: &cancel,
+            deadline: Instant::now() + Duration::from_secs(30),
+            progress: &|_| {},
+        };
         acquire_controlled(installation, pid, database, &control)
     }
     pub(crate) fn acquire_controlled(
-        installation: &ClientInstallation, pid: u32, database: &str,
+        installation: &ClientInstallation,
+        pid: u32,
+        database: &str,
         control: &werc_application::ports::KeyScanControl<'_>,
     ) -> AppResult<AcquiredDatabaseKey> {
         control.check()?;
@@ -400,7 +422,11 @@ mod native {
         let mut process = Process::open(pid, Path::new(&current.executable_path))?;
         control.check()?;
         let regions = process.regions()?;
-        let mut memory = ControlledMemory { memory: &mut process, control, bytes: 0 };
+        let mut memory = ControlledMemory {
+            memory: &mut process,
+            control,
+            bytes: 0,
+        };
         let key = scan(&mut memory, &regions, &page)?;
         control.check()?;
         process.alive()?;
@@ -462,7 +488,12 @@ pub(super) use native::acquire;
 #[cfg(windows)]
 pub(super) use native::acquire_controlled;
 #[cfg(not(windows))]
-pub(super) fn acquire_controlled(_: &ClientInstallation, _: u32, _: &str, control: &werc_application::ports::KeyScanControl<'_>) -> AppResult<AcquiredDatabaseKey> {
+pub(super) fn acquire_controlled(
+    _: &ClientInstallation,
+    _: u32,
+    _: &str,
+    control: &werc_application::ports::KeyScanControl<'_>,
+) -> AppResult<AcquiredDatabaseKey> {
     control.check()?;
     Err(AppError::new("PLATFORM_UNSUPPORTED", "只读取钥需要Windows"))
 }
@@ -472,6 +503,6 @@ pub(super) fn acquire(_: &ClientInstallation, _: u32, _: &str) -> AppResult<Acqu
 }
 
 #[cfg(windows)]
-pub(crate) use native::read_emoticon;
-#[cfg(windows)]
 pub(crate) use native::acquire_image;
+#[cfg(windows)]
+pub(crate) use native::read_emoticon;

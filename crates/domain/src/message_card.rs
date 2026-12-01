@@ -12,14 +12,22 @@ pub mod records;
 #[serde(untagged)]
 pub enum DisplayContent {
     Card(MessageCard),
-    Record { kind: &'static str, detail: records::RecordDetail },
+    Record {
+        kind: &'static str,
+        detail: records::RecordDetail,
+    },
 }
 /// Shared display projection for source conversations and persisted observations.
-pub fn display(kind:u32,body:&str) -> Option<DisplayContent> {
-    if !matches!(kind,37|42|48|49|50|10000|10002) {return None;}
-    match parse_for_type(kind,body).ok()? {
-        Some(card)=>Some(DisplayContent::Card(card)),
-        None=>Some(DisplayContent::Record{kind:"record",detail:records::extract(kind,body).ok()??}),
+pub fn display(kind: u32, body: &str) -> Option<DisplayContent> {
+    if !matches!(kind, 37 | 42 | 48 | 49 | 50 | 10000 | 10002) {
+        return None;
+    }
+    match parse_for_type(kind, body).ok()? {
+        Some(card) => Some(DisplayContent::Card(card)),
+        None => Some(DisplayContent::Record {
+            kind: "record",
+            detail: records::extract(kind, body).ok()??,
+        }),
     }
 }
 
@@ -357,14 +365,25 @@ fn display_url(raw: &str) -> Option<String> {
     Some(value.into())
 }
 /// Message type comes from the authenticated row, never from untrusted XML hints.
-pub fn app_subtype(message_type:u64,xml:&str)->Result<Option<u32>,&'static str>{
-    if message_type&0xffffffff!=49{return Ok(None);}
-    let encoded=(message_type>>32) as u32;
-    if encoded!=0{return Ok(Some(encoded));}
-    let root=document(xml)?;
-    if root.name!="msg"{return Err(INVALID);}
-    let app=root.child("appmsg")?.ok_or(INVALID)?;
-    Ok(Some(app.value("type")?.trim().parse::<u32>().map_err(|_|INVALID)?))
+pub fn app_subtype(message_type: u64, xml: &str) -> Result<Option<u32>, &'static str> {
+    if message_type & 0xffffffff != 49 {
+        return Ok(None);
+    }
+    let encoded = (message_type >> 32) as u32;
+    if encoded != 0 {
+        return Ok(Some(encoded));
+    }
+    let root = document(xml)?;
+    if root.name != "msg" {
+        return Err(INVALID);
+    }
+    let app = root.child("appmsg")?.ok_or(INVALID)?;
+    Ok(Some(
+        app.value("type")?
+            .trim()
+            .parse::<u32>()
+            .map_err(|_| INVALID)?,
+    ))
 }
 
 pub fn parse_for_type(message_type: u32, xml: &str) -> Result<Option<MessageCard>, &'static str> {

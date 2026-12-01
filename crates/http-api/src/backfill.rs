@@ -36,7 +36,8 @@ pub(super) async fn status(
     let account = query.account_id.clone();
     let result = local_work(state.application, move |app| {
         app.backfill_status_local(&query.account_id)
-    }).await?;
+    })
+    .await?;
     access(&app, &secret, &account)?;
     Ok(Json(result))
 }

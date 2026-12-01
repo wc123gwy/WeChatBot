@@ -2,7 +2,11 @@ use crate::{Application, live_sessions::ParentView};
 use serde::Serialize;
 use werc_domain::{AppError, AppResult, live::*};
 #[derive(Serialize)]
-pub struct CurrentProfile {pub username:String,pub nickname:Option<String>,pub avatar_available:bool}
+pub struct CurrentProfile {
+    pub username: String,
+    pub nickname: Option<String>,
+    pub avatar_available: bool,
+}
 
 #[derive(Serialize)]
 pub struct DirectoryFriend {
@@ -54,19 +58,50 @@ impl ParentView<'_> {
     }
 }
 impl Application {
-    pub fn current_profile_local(&self,account:&str,view:&str,request:&str)->AppResult<CurrentProfile>{
+    pub fn current_profile_local(
+        &self,
+        account: &str,
+        view: &str,
+        request: &str,
+    ) -> AppResult<CurrentProfile> {
         let lease = self.source_lease(request)?;
         let _guard = self.history_guard.read(|| lease.check())?;
-        let(context,_)=self.checked_send_context(account,"filehelper")?;
-        let mut profile=CurrentProfile{username:context.sender_id.clone(),nickname:None,avatar_available:false};
-        let mut cursor=None;
-        loop{
-            let page=self.read_contacts_with_lease(account,view,cursor.as_deref(),Some(&profile.username),&lease)?;
-            if let Some(row)=page.rows.iter().find(|r|r.anchor.username==profile.username){profile.nickname=row.nickname.clone();profile.avatar_available=row.avatar_url.is_some();break;}
-            cursor=page.next;if cursor.is_none(){break;}
+        let (context, _) = self.checked_send_context(account, "filehelper")?;
+        let mut profile = CurrentProfile {
+            username: context.sender_id.clone(),
+            nickname: None,
+            avatar_available: false,
+        };
+        let mut cursor = None;
+        loop {
+            let page = self.read_contacts_with_lease(
+                account,
+                view,
+                cursor.as_deref(),
+                Some(&profile.username),
+                &lease,
+            )?;
+            if let Some(row) = page
+                .rows
+                .iter()
+                .find(|r| r.anchor.username == profile.username)
+            {
+                profile.nickname = row.nickname.clone();
+                profile.avatar_available = row.avatar_url.is_some();
+                break;
+            }
+            cursor = page.next;
+            if cursor.is_none() {
+                break;
+            }
         }
         lease.check()?;
-        if self.checked_send_context(account,"filehelper")?.0!=context{return Err(AppError::new("CONNECTION_CHANGED","读取资料期间微信身份已变化"));}
+        if self.checked_send_context(account, "filehelper")?.0 != context {
+            return Err(AppError::new(
+                "CONNECTION_CHANGED",
+                "读取资料期间微信身份已变化",
+            ));
+        }
         Ok(profile)
     }
     /// Read group names from the already-bound account root, without opening a history view.
@@ -83,7 +118,10 @@ impl Application {
                 return;
             }
             if let Some(name) = [row.remark.as_deref(), row.nickname.as_deref()]
-                .into_iter().flatten().map(str::trim).find(|s| !s.is_empty() && *s != id.as_str())
+                .into_iter()
+                .flatten()
+                .map(str::trim)
+                .find(|s| !s.is_empty() && *s != id.as_str())
             {
                 names.insert(id.clone(), name.to_owned());
             }
@@ -92,8 +130,12 @@ impl Application {
     }
 
     /// Only current-account entries classified as friends by the local directory.
-    pub fn directory_friends_local(&self, account: &str, request_id: &str) -> AppResult<Vec<DirectoryFriend>> {
-        use crate::directory_export::{contact_category, DirectoryCategory};
+    pub fn directory_friends_local(
+        &self,
+        account: &str,
+        request_id: &str,
+    ) -> AppResult<Vec<DirectoryFriend>> {
+        use crate::directory_export::{DirectoryCategory, contact_category};
         let current = self.checked_send_context(account, "filehelper")?;
         let mut friends = std::collections::BTreeMap::new();
         self.visit_bound_contacts(account, request_id, None, |row| {
@@ -101,11 +143,14 @@ impl Application {
                 && contact_category(row) == DirectoryCategory::Friend
             {
                 let username = row.anchor.username.clone();
-                friends.insert(username.clone(), DirectoryFriend {
-                    username,
-                    nickname: row.nickname.clone(),
-                    remark: row.remark.clone(),
-                });
+                friends.insert(
+                    username.clone(),
+                    DirectoryFriend {
+                        username,
+                        nickname: row.nickname.clone(),
+                        remark: row.remark.clone(),
+                    },
+                );
             }
         })?;
         if self.checked_send_context(account, "filehelper")? != current {
@@ -115,17 +160,28 @@ impl Application {
     }
 
     /// Categorized local entries, without message history or relationship inference.
-    pub fn directory_contacts_local(&self, account: &str, request_id: &str) -> AppResult<Vec<DirectoryContact>> {
+    pub fn directory_contacts_local(
+        &self,
+        account: &str,
+        request_id: &str,
+    ) -> AppResult<Vec<DirectoryContact>> {
         use crate::directory_export::contact_category;
         let current = self.checked_send_context(account, "filehelper")?;
         let mut contacts = std::collections::BTreeMap::new();
         self.visit_bound_contacts(account, request_id, None, |row| {
             if row.anchor.username != current.0.sender_id {
                 let username = row.anchor.username.clone();
-                contacts.insert(username.clone(), DirectoryContact {
-                    contact: DirectoryFriend { username, nickname: row.nickname.clone(), remark: row.remark.clone() },
-                    category: contact_category(row).key(),
-                });
+                contacts.insert(
+                    username.clone(),
+                    DirectoryContact {
+                        contact: DirectoryFriend {
+                            username,
+                            nickname: row.nickname.clone(),
+                            remark: row.remark.clone(),
+                        },
+                        category: contact_category(row).key(),
+                    },
+                );
             }
         })?;
         if self.checked_send_context(account, "filehelper")? != current {
@@ -135,15 +191,19 @@ impl Application {
     }
 
     fn visit_bound_contacts(
-        &self, account: &str, request_id: &str, query: Option<&str>,
+        &self,
+        account: &str,
+        request_id: &str,
+        query: Option<&str>,
         mut visit: impl FnMut(&LiveContact),
     ) -> AppResult<()> {
         let lease = self.source_lease(request_id)?;
         let _guard = self.history_guard.read(|| lease.check())?;
         let selected = self.selected_automatic_sources_local(account)?;
-        let database = selected.databases.first().ok_or_else(|| {
-            AppError::new("SOURCE_NOT_FOUND", "请先在 WeRC 绑定当前微信来源")
-        })?;
+        let database = selected
+            .databases
+            .first()
+            .ok_or_else(|| AppError::new("SOURCE_NOT_FOUND", "请先在 WeRC 绑定当前微信来源"))?;
         // This also rejects a discovered but not yet bound root.
         let (binding, _, source) = self.live_read_binding(account, database)?;
         let mut after: Option<LiveContactContinuation> = None;
@@ -151,20 +211,38 @@ impl Application {
         loop {
             lease.check()?;
             let (fingerprint, window) = self.provider.read_live_contacts_filtered(
-                account, database, &source, after.as_ref(), query, &lease.cancel,
+                account,
+                database,
+                &source,
+                after.as_ref(),
+                query,
+                &lease.cancel,
             )?;
-            if fingerprint.len() != 64 || !fingerprint.bytes().all(|b| b.is_ascii_hexdigit())
-                || after.as_ref().is_some_and(|a| a.source_fingerprint != fingerprint)
+            if fingerprint.len() != 64
+                || !fingerprint.bytes().all(|b| b.is_ascii_hexdigit())
+                || after
+                    .as_ref()
+                    .is_some_and(|a| a.source_fingerprint != fingerprint)
                 || !window.valid(after.as_ref().map(|a| &a.anchor))
             {
-                return Err(AppError::new("LIVE_PROTOCOL_INVALID", "联系人分页来源或结果无效"));
+                return Err(AppError::new(
+                    "LIVE_PROTOCOL_INVALID",
+                    "联系人分页来源或结果无效",
+                ));
             }
             scanned += window.rows.len();
             if scanned > 50_000 {
-                return Err(AppError::new("DIRECTORY_EXPORT_LIMIT", "联系人查询超过5万项"));
+                return Err(AppError::new(
+                    "DIRECTORY_EXPORT_LIMIT",
+                    "联系人查询超过5万项",
+                ));
             }
-            for row in &window.rows { visit(row); }
-            if !window.has_more { break; }
+            for row in &window.rows {
+                visit(row);
+            }
+            if !window.has_more {
+                break;
+            }
             after = Some(LiveContactContinuation {
                 source_fingerprint: fingerprint,
                 anchor: window.rows.last().ok_or_else(stale)?.anchor.clone(),

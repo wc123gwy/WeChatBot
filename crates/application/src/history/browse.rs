@@ -127,13 +127,33 @@ impl Application {
         // Online readers use isolated workers. Allow a CPU-scaled budget while
         // keeping the heavier archive/projection budget independent.
         let limit = if source {
-            std::thread::available_parallelism().map(usize::from).unwrap_or(2).clamp(2, 8)
-        } else { 2 };
-        if jobs.contains_key(id) || jobs.values().filter(|job| job.source == source).count() >= limit {
-            return Err(AppError::new("BUSY", if source { "在线查询已达到本机并发额度，请稍后重试" } else { "已有快照查询正在执行或取消中" }));
+            std::thread::available_parallelism()
+                .map(usize::from)
+                .unwrap_or(2)
+                .clamp(2, 8)
+        } else {
+            2
+        };
+        if jobs.contains_key(id)
+            || jobs.values().filter(|job| job.source == source).count() >= limit
+        {
+            return Err(AppError::new(
+                "BUSY",
+                if source {
+                    "在线查询已达到本机并发额度，请稍后重试"
+                } else {
+                    "已有快照查询正在执行或取消中"
+                },
+            ));
         }
         let cancel = Arc::new(AtomicBool::new(false));
-        jobs.insert(id.into(), QueryJob { cancel: cancel.clone(), source });
+        jobs.insert(
+            id.into(),
+            QueryJob {
+                cancel: cancel.clone(),
+                source,
+            },
+        );
         Ok(QueryLease {
             app: self,
             id: id.into(),

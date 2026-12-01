@@ -146,7 +146,9 @@ impl Application {
                     "备份期间资料变化，请暂停补读或编辑后重试",
                 ));
             }
-            if h.kind == "web_article" { data["owner_run"]=Value::Null; }
+            if h.kind == "web_article" {
+                data["owner_run"] = Value::Null;
+            }
             if h.kind == "capture_media" {
                 let blob = data["blob_id"].as_str().ok_or_else(invalid)?;
                 let count = data["chunks"].as_u64().ok_or_else(invalid)?;
@@ -313,7 +315,9 @@ impl Application {
                             return Err(invalid());
                         }
                         let mut new_id = rename(&id);
-                        if kind == "web_article" { data["owner_run"]=Value::Null; }
+                        if kind == "web_article" {
+                            data["owner_run"] = Value::Null;
+                        }
                         if kind == "transcript" {
                             if let Some(source) = data["source"].as_str() {
                                 if let Ok(mut value) = serde_json::from_str::<Value>(source) {

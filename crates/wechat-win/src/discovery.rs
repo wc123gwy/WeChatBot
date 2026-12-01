@@ -130,8 +130,14 @@ pub fn inspect(path: &str) -> AppResult<ClientInstallation> {
     let id = hex::encode(Sha256::digest(executable_path.to_lowercase().as_bytes()));
     let (compatibility, reason) = crate::native_profiles::version_status(&version, &architecture);
     Ok(ClientInstallation {
-        id, executable_path, version, architecture, product_name,
-        sha256: hex::encode(hash.finalize()), process_ids: vec![], sources: vec!["manual".into()],
+        id,
+        executable_path,
+        version,
+        architecture,
+        product_name,
+        sha256: hex::encode(hash.finalize()),
+        process_ids: vec![],
+        sources: vec!["manual".into()],
         compatibility: compatibility.into(),
         reason,
     })

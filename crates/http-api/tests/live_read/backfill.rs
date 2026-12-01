@@ -166,7 +166,10 @@ fn automatic_discovery_continues_past_a_missing_shard_in_same_root() {
     let good = f.database.with_file_name("message_99.db");
     std::fs::copy(&f.database, &good).unwrap();
     let missing = f.database.with_file_name("message_00.db");
-    *f.reader.auto_sources.lock().unwrap() = vec![missing.to_str().unwrap().into(), good.to_str().unwrap().into()];
+    *f.reader.auto_sources.lock().unwrap() = vec![
+        missing.to_str().unwrap().into(),
+        good.to_str().unwrap().into(),
+    ];
     app.discover_backfill_sources_local(&f.account).unwrap();
     let status = app.backfill_status_local(&f.account).unwrap();
     assert_eq!(status.source_count, 2);
@@ -253,11 +256,25 @@ async fn recovery_api_archives_verified_sources_resumes_and_exports_through_mcp(
     use serde_json::{Value, json};
     use tower::ServiceExt;
 
-    async fn call(app: &Arc<Application>, token: &str, method: &str, path: &str, body: Value) -> (u16, Value) {
-        let response = werc_http_api::router(app.clone()).oneshot(Request::builder()
-            .method(method).uri(path).header("Authorization", format!("Bearer {token}"))
-            .header("Content-Type", "application/json")
-            .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    async fn call(
+        app: &Arc<Application>,
+        token: &str,
+        method: &str,
+        path: &str,
+        body: Value,
+    ) -> (u16, Value) {
+        let response = werc_http_api::router(app.clone())
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header("Authorization", format!("Bearer {token}"))
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
         let status = response.status().as_u16();
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         (status, serde_json::from_slice(&bytes).unwrap())
@@ -265,29 +282,80 @@ async fn recovery_api_archives_verified_sources_resumes_and_exports_through_mcp(
     let f = Fixture::new();
     let app = &f.app;
     app.enable_api(true);
-    let writer = app.issue_token_local("owned writer", vec![f.account.clone()], vec!["messages:read".into(), "exports:create".into()], 1).unwrap();
-    let reader = app.issue_token_local("owned reader", vec![f.account.clone()], vec!["messages:read".into()], 1).unwrap();
+    let writer = app
+        .issue_token_local(
+            "owned writer",
+            vec![f.account.clone()],
+            vec!["messages:read".into(), "exports:create".into()],
+            1,
+        )
+        .unwrap();
+    let reader = app
+        .issue_token_local(
+            "owned reader",
+            vec![f.account.clone()],
+            vec!["messages:read".into()],
+            1,
+        )
+        .unwrap();
     let recovery = "/api/v1/messages/recovery";
     let start = json!({"action":"start","account_id":f.account});
     *f.reader.auto_sources.lock().unwrap() = vec![f.database.to_str().unwrap().to_owned()];
-    assert_eq!(call(app, &reader.secret, "POST", recovery, start.clone()).await.0, 403);
-    assert_eq!(call(app, &writer.secret, "POST", recovery, start.clone()).await.0, 409);
+    assert_eq!(
+        call(app, &reader.secret, "POST", recovery, start.clone())
+            .await
+            .0,
+        403
+    );
+    assert_eq!(
+        call(app, &writer.secret, "POST", recovery, start.clone())
+            .await
+            .0,
+        409
+    );
     f.prepare().unwrap();
-    let (code, progress) = call(app, &reader.secret, "GET", &format!("/api/v1/messages/recovered/status?account_id={}", f.account), Value::Null).await;
+    let (code, progress) = call(
+        app,
+        &reader.secret,
+        "GET",
+        &format!("/api/v1/messages/recovered/status?account_id={}", f.account),
+        Value::Null,
+    )
+    .await;
     assert_eq!(code, 200);
     assert_eq!(progress["source_count"], 1);
     assert!(progress.get("data").is_none());
-    assert_eq!(call(app, &reader.secret, "GET", "/api/v1/messages/recovered/status?account_id=other-account", Value::Null).await.0, 403);
-    assert_eq!(call(app, &writer.secret, "POST", recovery, start.clone()).await.0, 409);
+    assert_eq!(
+        call(
+            app,
+            &reader.secret,
+            "GET",
+            "/api/v1/messages/recovered/status?account_id=other-account",
+            Value::Null
+        )
+        .await
+        .0,
+        403
+    );
+    assert_eq!(
+        call(app, &writer.secret, "POST", recovery, start.clone())
+            .await
+            .0,
+        409
+    );
     for _ in 0..32 {
-        if app.step_backfill_local(&f.account).unwrap().pending_sources == 0 { break; }
+        if app.step_backfill_local(&f.account).unwrap().pending_sources == 0 {
+            break;
+        }
     }
     let (code, mut current) = call(app, &writer.secret, "POST", recovery, start).await;
     assert_eq!(code, 200, "{current}");
     assert_eq!(current["source_count"], 1);
     let id = current["id"].as_str().unwrap().to_owned();
     for i in 0..32 {
-        if current["complete_selected_sources"] == true { break; }
+        if current["complete_selected_sources"] == true {
+            break;
+        }
         let (code, next) = call(app, &writer.secret, "POST", recovery, json!({"action":"step","account_id":f.account,"id":id,"request_id":format!("owned-archive-step-{i:04}")})).await;
         assert_eq!(code, 200, "{next}");
         current = next;
@@ -295,8 +363,14 @@ async fn recovery_api_archives_verified_sources_resumes_and_exports_through_mcp(
     assert_eq!(current["complete_selected_sources"], true);
     assert_eq!(current["rows"], 500);
     for (path, body) in [
-        (recovery, json!({"action":"status","account_id":f.account,"id":id})),
-        ("/api/v1/messages/recovery/export", json!({"account_id":f.account,"id":id,"format":"json","request_id":"owned-export-via-mcp-0001"})),
+        (
+            recovery,
+            json!({"action":"status","account_id":f.account,"id":id}),
+        ),
+        (
+            "/api/v1/messages/recovery/export",
+            json!({"account_id":f.account,"id":id,"format":"json","request_id":"owned-export-via-mcp-0001"}),
+        ),
     ] {
         let (code, output) = call(app, &writer.secret, "POST", "/mcp/read", json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"api_read","arguments":{"method":"POST","path":path,"body":body}}})).await;
         assert_eq!(code, 200);

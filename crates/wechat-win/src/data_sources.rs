@@ -48,7 +48,9 @@ pub(crate) fn checked(path: &Path, directory: bool) -> AppResult<()> {
     Ok(())
 }
 /// Local UI-selected read sources share the same reparse/UNC checks as databases.
-pub fn validate_local_source(path:&Path)->AppResult<()>{checked(path,false)}
+pub fn validate_local_source(path: &Path) -> AppResult<()> {
+    checked(path, false)
+}
 fn entries(path: &Path, limit: usize, budget: &mut usize) -> AppResult<Vec<PathBuf>> {
     checked(path, true)?;
     let mut result = Vec::new();

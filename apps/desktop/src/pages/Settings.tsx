@@ -1,5 +1,6 @@
 import {StorageManager} from './StorageManager';
 import {Diagnostics} from './Diagnostics';
+import {WeChatScreenCaptureCheck} from './WeChatScreenCaptureCheck';
 import {AppLockSettings} from '../components/DesktopLock';
 import { useEffect, useState } from 'react';
 import type { Workbench } from '../hooks/useWorkbench';
@@ -15,7 +16,7 @@ export function Settings({ data, motion='full',setMotion,startSetup,theme='light
   const [section,setSection]=useState<'appearance'|'desktop'|'storage'|'privacy'|'diagnostics'>('appearance');
   useEffect(()=>{if(desktopAvailable) void command<{executable:string}>('runtime_location').then(value=>setLocation(value.executable)).catch(()=>setLocation('无法读取程序位置'));},[]);
   return <div className="settings-workspace"><nav className="settings-workspace-nav" aria-label="设置分类">{([['appearance','外观'],['desktop','本机运行'],['storage','存储'],['privacy','隐私与锁'],['diagnostics','诊断']] as const).map(([id,label])=><button key={id} className={`button ${section===id?'primary':''}`} aria-pressed={section===id} onClick={()=>setSection(id)}>{label}</button>)}</nav>
-    {section==='desktop'&&<DesktopPreferences/>}{section==='privacy'&&<section className="panel"><div className="section-title"><h2>本机隐私与应用锁</h2></div><AppLockSettings/></section>}{section==='storage'&&<StorageManager/>}{section==='diagnostics'&&<Diagnostics/>}
+    {section==='desktop'&&<DesktopPreferences/>}{section==='privacy'&&<section className="panel"><div className="section-title"><h2>本机隐私与应用锁</h2></div><AppLockSettings/></section>}{section==='storage'&&<StorageManager/>}{section==='diagnostics'&&<><WeChatScreenCaptureCheck/><Diagnostics/></>}
     {section==='appearance'&&<dl className="settings-list">
     <div><dt>应用</dt><dd>WeRC</dd></div>
     <div><dt>版本</dt><dd className="field">v{data.status.version}</dd></div>

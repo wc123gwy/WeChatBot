@@ -185,7 +185,7 @@ impl Application {
         let digest = row_digest(&original)?;
         let selected = self.capture_selected_media(account, id, page, row)?;
         let selected_row = CaptureRow {
-            app_subtype:original.app_subtype,
+            app_subtype: original.app_subtype,
             username: selected.username.to_string(),
             message: selected.row.clone(),
             source_index: original.source_index,

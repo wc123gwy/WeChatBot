@@ -25,10 +25,20 @@ pub struct ArticlePage {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ArticleAction {
-    CacheImage { id:String, index:usize },
-    Images { id:String },
-    Image { id:String },
-    History { publisher:String, cursor:Option<String> },
+    CacheImage {
+        id: String,
+        index: usize,
+    },
+    Images {
+        id: String,
+    },
+    Image {
+        id: String,
+    },
+    History {
+        publisher: String,
+        cursor: Option<String>,
+    },
     List {
         before: Option<i64>,
     },
@@ -56,7 +66,10 @@ impl ArticleAction {
     pub fn writes(&self) -> bool {
         matches!(
             self,
-            Self::CacheImage { .. } | Self::Fetch { .. } | Self::Confirm { .. } | Self::Delete { .. }
+            Self::CacheImage { .. }
+                | Self::Fetch { .. }
+                | Self::Confirm { .. }
+                | Self::Delete { .. }
         )
     }
 }
@@ -278,9 +291,13 @@ impl Application {
             }
             rows.push(article);
         }
-        let mut external_images=rows.iter().map(|a|a.images.len()).sum();
+        let mut external_images = rows.iter().map(|a| a.images.len()).sum();
         let bytes = match format {
-            ArticleExportFormat::Zip=>{let (bytes,missing)=self.article_bundle(account,&rows,&lease)?;external_images=missing;bytes},
+            ArticleExportFormat::Zip => {
+                let (bytes, missing) = self.article_bundle(account, &rows, &lease)?;
+                external_images = missing;
+                bytes
+            }
             ArticleExportFormat::Json => serde_json::to_vec_pretty(&rows).map_err(|_| error())?,
             ArticleExportFormat::Md => rows
                 .iter()
@@ -355,12 +372,35 @@ impl Application {
                         line += 1;
                     }
                 }
-                let images=book.add_worksheet();images.set_name("图片链接").map_err(|_|error())?;
-                for (c,label) in ["标题","原文链接","图片序号","图片链接"].iter().enumerate(){images.write_string(0,c as u16,*label).map_err(|_|error())?;}
-                let mut line=1;
-                for a in &rows {for (i,url) in a.images.iter().enumerate(){
-                    for (c,text) in [a.title.as_str(),a.url.as_str(),&(i+1).to_string(),url.as_str()].iter().enumerate(){images.write_string(line,c as u16,*text).map_err(|_|error())?;}line+=1;
-                }}
+                let images = book.add_worksheet();
+                images.set_name("图片链接").map_err(|_| error())?;
+                for (c, label) in ["标题", "原文链接", "图片序号", "图片链接"]
+                    .iter()
+                    .enumerate()
+                {
+                    images
+                        .write_string(0, c as u16, *label)
+                        .map_err(|_| error())?;
+                }
+                let mut line = 1;
+                for a in &rows {
+                    for (i, url) in a.images.iter().enumerate() {
+                        for (c, text) in [
+                            a.title.as_str(),
+                            a.url.as_str(),
+                            &(i + 1).to_string(),
+                            url.as_str(),
+                        ]
+                        .iter()
+                        .enumerate()
+                        {
+                            images
+                                .write_string(line, c as u16, *text)
+                                .map_err(|_| error())?;
+                        }
+                        line += 1;
+                    }
+                }
                 book.save_to_buffer().map_err(|_| error())?
             }
         };

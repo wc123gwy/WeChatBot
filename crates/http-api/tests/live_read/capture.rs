@@ -883,19 +883,54 @@ fn resumed_export_does_not_advance_watermark_of_edited_scope() {
     let capture = complete(&f);
     let mut spec = plan_spec(&capture.id);
     spec.formats = vec!["html".into()];
-    let plan = f.app.save_export_plan_local(&f.account, None, 0, spec.clone()).unwrap();
-    let old = f.app.begin_export_run_local(&f.account, &plan.id, true).unwrap();
-    f.app.finish_export_run_local(&f.account, &old.id, "failed", None).unwrap();
-    let plan = f.app.export_plans_local(&f.account, None).unwrap().0.remove(0);
+    let plan = f
+        .app
+        .save_export_plan_local(&f.account, None, 0, spec.clone())
+        .unwrap();
+    let old = f
+        .app
+        .begin_export_run_local(&f.account, &plan.id, true)
+        .unwrap();
+    f.app
+        .finish_export_run_local(&f.account, &old.id, "failed", None)
+        .unwrap();
+    let plan = f
+        .app
+        .export_plans_local(&f.account, None)
+        .unwrap()
+        .0
+        .remove(0);
     spec.lookback_seconds = Some(172800);
-    f.app.save_export_plan_local(&f.account, Some(&plan.id), plan.revision, spec).unwrap();
+    f.app
+        .save_export_plan_local(&f.account, Some(&plan.id), plan.revision, spec)
+        .unwrap();
     f.app.resume_export_run_local(&f.account, &old.id).unwrap();
-    f.app.export_run_phase_local(&f.account, &old.id, "exporting").unwrap();
-    f.app.record_export_artifact_local(&f.account, &old.id, ExportArtifact {
-        format: "html".into(), path: "owned.html".into(), sha256: "a".repeat(64), size: 1, rows: 1, published: true,
-    }).unwrap();
-    f.app.finish_export_run_local(&f.account, &old.id, "succeeded", None).unwrap();
-    let plan = f.app.export_plans_local(&f.account, None).unwrap().0.remove(0);
+    f.app
+        .export_run_phase_local(&f.account, &old.id, "exporting")
+        .unwrap();
+    f.app
+        .record_export_artifact_local(
+            &f.account,
+            &old.id,
+            ExportArtifact {
+                format: "html".into(),
+                path: "owned.html".into(),
+                sha256: "a".repeat(64),
+                size: 1,
+                rows: 1,
+                published: true,
+            },
+        )
+        .unwrap();
+    f.app
+        .finish_export_run_local(&f.account, &old.id, "succeeded", None)
+        .unwrap();
+    let plan = f
+        .app
+        .export_plans_local(&f.account, None)
+        .unwrap()
+        .0
+        .remove(0);
     assert_eq!(plan.plan.last_success_until, None);
 }
 
@@ -2123,177 +2158,583 @@ async fn archived_binary_media_requires_media_scope_and_roundtrips_bytes() {
     }
 }
 
-
 #[test]
 fn contact_timeline_orders_exact_mentions_pending_contacts_and_rejects_changed_pages() {
-    use aes_gcm::{Aes256Gcm,KeyInit,Nonce,aead::{Aead,Payload}};
+    use aes_gcm::{
+        Aes256Gcm, KeyInit, Nonce,
+        aead::{Aead, Payload},
+    };
     use werc_application::capture_timeline::*;
-    let f=Fixture::new();
-    let capture=complete(&f);
-    let login=f.reader.context.lock().unwrap().sender_id.clone();
+    let f = Fixture::new();
+    let capture = complete(&f);
+    let login = f.reader.context.lock().unwrap().sender_id.clone();
     // Replace an owned encrypted fixture page with independently specified source observations.
-    let mut document=f.repo.library_get(&f.account,&format!("{}:0",capture.id)).unwrap();
-    let key=f.reader.unprotect_key(&format!("WeRC/library/v1/{}/{}",f.account,document.header.id),&document.wrapped_key).unwrap();
-    let cipher=Aes256Gcm::new_from_slice(&key).unwrap();
-    let aad=serde_json::to_vec(&document.header).unwrap();
-    let bytes=cipher.decrypt(Nonce::from_slice(&document.nonce),Payload {msg:&document.ciphertext,aad:&aad}).unwrap();
-    let mut batch:serde_json::Value=serde_json::from_slice(&bytes).unwrap();
-    let samples=vec![
-        ("peer-in",Some("peer-in"),"请回应",None),
-        ("peer-out",Some(login.as_str()),"仍等回复",None),
-        ("peer-unknown",Some("peer-unknown"),"旧的问候",None),
-        ("peer-unknown",None,"身份缺失",None),
-        ("peer-replied",Some("peer-replied"),"找你",None),
-        ("peer-replied",Some(login.as_str()),"已回复",None),
-        ("owned@im.chatroom",Some("member"),"提及本人",Some(vec![login.clone()])),
-        ("owned@im.chatroom",Some("member"),"提及所有人",Some(vec!["notify@all".into()])),
-        ("owned@im.chatroom",Some("member"),"@昵称不是提及证据",Some(vec![format!("{login}_other")])),
-        ("owned@im.chatroom",Some("member"),"旧来源无字段",None),
-        ("gh_owned",Some("gh_owned"),"公众号不计待回复",None),
-        ("peer-stranger",Some("another"),"不符会话的发送者",None),
+    let mut document = f
+        .repo
+        .library_get(&f.account, &format!("{}:0", capture.id))
+        .unwrap();
+    let key = f
+        .reader
+        .unprotect_key(
+            &format!("WeRC/library/v1/{}/{}", f.account, document.header.id),
+            &document.wrapped_key,
+        )
+        .unwrap();
+    let cipher = Aes256Gcm::new_from_slice(&key).unwrap();
+    let aad = serde_json::to_vec(&document.header).unwrap();
+    let bytes = cipher
+        .decrypt(
+            Nonce::from_slice(&document.nonce),
+            Payload {
+                msg: &document.ciphertext,
+                aad: &aad,
+            },
+        )
+        .unwrap();
+    let mut batch: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let samples = vec![
+        ("peer-in", Some("peer-in"), "请回应", None),
+        ("peer-out", Some(login.as_str()), "仍等回复", None),
+        ("peer-unknown", Some("peer-unknown"), "旧的问候", None),
+        ("peer-unknown", None, "身份缺失", None),
+        ("peer-replied", Some("peer-replied"), "找你", None),
+        ("peer-replied", Some(login.as_str()), "已回复", None),
+        (
+            "owned@im.chatroom",
+            Some("member"),
+            "提及本人",
+            Some(vec![login.clone()]),
+        ),
+        (
+            "owned@im.chatroom",
+            Some("member"),
+            "提及所有人",
+            Some(vec!["notify@all".into()]),
+        ),
+        (
+            "owned@im.chatroom",
+            Some("member"),
+            "@昵称不是提及证据",
+            Some(vec![format!("{login}_other")]),
+        ),
+        ("owned@im.chatroom", Some("member"), "旧来源无字段", None),
+        ("gh_owned", Some("gh_owned"), "公众号不计待回复", None),
+        ("peer-stranger", Some("another"), "不符会话的发送者", None),
     ];
-    for (index,(username,sender,text,mentions)) in samples.iter().enumerate() {
-        batch["rows"][index]=serde_json::json!({"username":username,"source_index":0,"message":{"local_id":(index+1).to_string(),"server_id":(9900+index).to_string(),"timestamp":1701000000+index as i64,"message_type":"1","text":text,"content_status":"text","sender_username":sender,"at_user_list":mentions}});
+    for (index, (username, sender, text, mentions)) in samples.iter().enumerate() {
+        batch["rows"][index] = serde_json::json!({"username":username,"source_index":0,"message":{"local_id":(index+1).to_string(),"server_id":(9900+index).to_string(),"timestamp":1701000000+index as i64,"message_type":"1","text":text,"content_status":"text","sender_username":sender,"at_user_list":mentions}});
     }
-    batch["rows"][12]=serde_json::json!({"username":"peer-in","source_index":0,"message":{"local_id":"13","server_id":"9913","timestamp":1701000050,"message_type":"10000","text":"系统通知","content_status":"text","sender_username":login}});
-    for (index,sender) in [(13,login.as_str()),(14,"peer-tied")] {
-        batch["rows"][index]=serde_json::json!({"username":"peer-tied","source_index":0,"message":{"local_id":(index+1).to_string(),"server_id":(9910+index).to_string(),"timestamp":1701000060,"message_type":"1","text":"同秒双方发言","content_status":"text","sender_username":sender}});
+    batch["rows"][12] = serde_json::json!({"username":"peer-in","source_index":0,"message":{"local_id":"13","server_id":"9913","timestamp":1701000050,"message_type":"10000","text":"系统通知","content_status":"text","sender_username":login}});
+    for (index, sender) in [(13, login.as_str()), (14, "peer-tied")] {
+        batch["rows"][index] = serde_json::json!({"username":"peer-tied","source_index":0,"message":{"local_id":(index+1).to_string(),"server_id":(9910+index).to_string(),"timestamp":1701000060,"message_type":"1","text":"同秒双方发言","content_status":"text","sender_username":sender}});
     }
-    document.header.revision+=1;
-    document.nonce=vec![0x79;12];
-    document.ciphertext=cipher.encrypt(Nonce::from_slice(&document.nonce),Payload {msg:&serde_json::to_vec(&batch).unwrap(),aad:&serde_json::to_vec(&document.header).unwrap()}).unwrap();
-    f.repo.library_save(&[document],None).unwrap();
-    let base=TimelineQuery {from:Some(1701000000),until:Some(1701000100),..Default::default()};
-    let read=|query:&TimelineQuery|f.app.capture_timeline_local(&f.account,&capture.id,query,None,"owned-contact-timeline").unwrap();
-    let all=read(&base);
-    assert_eq!(all.data.len(),15);
-    assert_eq!((all.summary.waiting_me,all.summary.waiting_them),(1,2));
-    assert_eq!((all.summary.mentions,all.summary.mention_groups,all.summary.group_rows_without_metadata),(2,1,1));
-    assert!(all.data.windows(2).all(|w|w[0].timestamp>=w[1].timestamp));
-    let mentions=read(&TimelineQuery {mode:TimelineMode::Mentions,..base.clone()});
-    assert_eq!(mentions.data.len(),2);
+    document.header.revision += 1;
+    document.nonce = vec![0x79; 12];
+    document.ciphertext = cipher
+        .encrypt(
+            Nonce::from_slice(&document.nonce),
+            Payload {
+                msg: &serde_json::to_vec(&batch).unwrap(),
+                aad: &serde_json::to_vec(&document.header).unwrap(),
+            },
+        )
+        .unwrap();
+    f.repo.library_save(&[document], None).unwrap();
+    let base = TimelineQuery {
+        from: Some(1701000000),
+        until: Some(1701000100),
+        ..Default::default()
+    };
+    let read = |query: &TimelineQuery| {
+        f.app
+            .capture_timeline_local(
+                &f.account,
+                &capture.id,
+                query,
+                None,
+                "owned-contact-timeline",
+            )
+            .unwrap()
+    };
+    let all = read(&base);
+    assert_eq!(all.data.len(), 15);
+    assert_eq!((all.summary.waiting_me, all.summary.waiting_them), (1, 2));
+    assert_eq!(
+        (
+            all.summary.mentions,
+            all.summary.mention_groups,
+            all.summary.group_rows_without_metadata
+        ),
+        (2, 1, 1)
+    );
+    assert!(
+        all.data
+            .windows(2)
+            .all(|w| w[0].timestamp >= w[1].timestamp)
+    );
+    let mentions = read(&TimelineQuery {
+        mode: TimelineMode::Mentions,
+        ..base.clone()
+    });
+    assert_eq!(mentions.data.len(), 2);
     assert!(mentions.data[0].mentions_all && mentions.data[1].mentions_me);
-    let pending=read(&TimelineQuery {mode:TimelineMode::WaitingMe,..base.clone()});
-    assert_eq!(pending.data.len(),1);assert_eq!(pending.data[0].username,"peer-in");
-    assert_eq!(pending.data[0].row,0);
-    assert!(read(&TimelineQuery {mode:TimelineMode::WaitingMe,text:"旧的问候".into(),..base.clone()}).data.is_empty());
-    let mut page=read(&TimelineQuery::default());
-    assert_eq!(page.data.len(),100);
-    let cursor=page.next.take().unwrap();
-    let next=f.app.capture_timeline_local(&f.account,&capture.id,&TimelineQuery::default(),Some(&cursor),"owned-contact-next").unwrap();
-    assert!(!next.data.iter().any(|b| page.data.iter().any(|a|a.page==b.page && a.row==b.row)));
-    assert_eq!(f.app.capture_timeline_local(&f.account,&capture.id,&base,Some(&cursor),"owned-changed-query").err().unwrap().code,"CURSOR_STALE");
-    let source=f.app.source_capture_page_local(&f.account,&capture.id,0).unwrap();
-    let mut patch=f.app.capture_edit_fields_local(&f.account,&capture.id,0,6).unwrap();
-    patch.extra.as_mut().unwrap().username="another@chatroom".into();
-    let preview=f.app.preview_capture_edit_local(&f.account,&capture.id,0,6,source.revision,patch).unwrap();
-    f.app.apply_capture_edit_local(&f.account,&preview.id,"apply").unwrap();
-    assert!(f.app.source_capture_page_local(&f.account,&capture.id,0).unwrap().rows[6].message.at_user_list.is_none());
-    assert_eq!(f.app.capture_timeline_local(&f.account,&capture.id,&TimelineQuery::default(),Some(&cursor),"owned-changed-source").err().unwrap().code,"CURSOR_STALE");
+    let pending = read(&TimelineQuery {
+        mode: TimelineMode::WaitingMe,
+        ..base.clone()
+    });
+    assert_eq!(pending.data.len(), 1);
+    assert_eq!(pending.data[0].username, "peer-in");
+    assert_eq!(pending.data[0].row, 0);
+    assert!(
+        read(&TimelineQuery {
+            mode: TimelineMode::WaitingMe,
+            text: "旧的问候".into(),
+            ..base.clone()
+        })
+        .data
+        .is_empty()
+    );
+    let mut page = read(&TimelineQuery::default());
+    assert_eq!(page.data.len(), 100);
+    let cursor = page.next.take().unwrap();
+    let next = f
+        .app
+        .capture_timeline_local(
+            &f.account,
+            &capture.id,
+            &TimelineQuery::default(),
+            Some(&cursor),
+            "owned-contact-next",
+        )
+        .unwrap();
+    assert!(
+        !next
+            .data
+            .iter()
+            .any(|b| page.data.iter().any(|a| a.page == b.page && a.row == b.row))
+    );
+    assert_eq!(
+        f.app
+            .capture_timeline_local(
+                &f.account,
+                &capture.id,
+                &base,
+                Some(&cursor),
+                "owned-changed-query"
+            )
+            .err()
+            .unwrap()
+            .code,
+        "CURSOR_STALE"
+    );
+    let source = f
+        .app
+        .source_capture_page_local(&f.account, &capture.id, 0)
+        .unwrap();
+    let mut patch = f
+        .app
+        .capture_edit_fields_local(&f.account, &capture.id, 0, 6)
+        .unwrap();
+    patch.extra.as_mut().unwrap().username = "another@chatroom".into();
+    let preview = f
+        .app
+        .preview_capture_edit_local(&f.account, &capture.id, 0, 6, source.revision, patch)
+        .unwrap();
+    f.app
+        .apply_capture_edit_local(&f.account, &preview.id, "apply")
+        .unwrap();
+    assert!(
+        f.app
+            .source_capture_page_local(&f.account, &capture.id, 0)
+            .unwrap()
+            .rows[6]
+            .message
+            .at_user_list
+            .is_none()
+    );
+    assert_eq!(
+        f.app
+            .capture_timeline_local(
+                &f.account,
+                &capture.id,
+                &TimelineQuery::default(),
+                Some(&cursor),
+                "owned-changed-source"
+            )
+            .err()
+            .unwrap()
+            .code,
+        "CURSOR_STALE"
+    );
     f.app.cancel_browse_local("owned-contact-cancel").unwrap();
-    assert_eq!(f.app.capture_timeline_local(&f.account,&capture.id,&base,None,"owned-contact-cancel").err().unwrap().code,"QUERY_CANCELED");
-
+    assert_eq!(
+        f.app
+            .capture_timeline_local(&f.account, &capture.id, &base, None, "owned-contact-cancel")
+            .err()
+            .unwrap()
+            .code,
+        "QUERY_CANCELED"
+    );
 }
-
 
 #[tokio::test]
 async fn social_association_uses_exact_owner_dates_and_separate_read_permissions() {
-    use aes_gcm::{Aes256Gcm,KeyInit,Nonce,aead::{Aead,Payload}};
-    use axum::{body::{Body,to_bytes},http::Request};
+    use aes_gcm::{
+        Aes256Gcm, KeyInit, Nonce,
+        aead::{Aead, Payload},
+    };
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
     use tower::ServiceExt;
-    let f=Fixture::new();
-    let capture=complete(&f);
-    f.app.configure_moment_preservation_local(&f.account,true).unwrap();
-    for _ in 0..3 { if !f.app.step_moment_preservation_local(&f.account).unwrap().scanning {break;} }
-    let login=f.reader.context.lock().unwrap().sender_id.clone();
-    let headers=f.repo.library_list(&f.account,"moment_preserved",None,100).unwrap().data;
-    assert_eq!(headers.len(),31);
-    let interaction=|username:&str,time:Option<i64>,deleted:bool|serde_json::json!({"username":username,"nickname":"自有样本","text":"评论","timestamp":time,"id":null,"id64":null,"reply_id":null,"reply_id64":null,"reply_username":"","deleted":deleted,"content_type":null,"image_count":null,"emoji_count":null});
-    for (index,header) in headers.iter().take(3).enumerate() {
-        let mut doc=f.repo.library_get(&f.account,&header.id).unwrap();
-        let key=f.reader.unprotect_key(&format!("WeRC/library/v1/{}/{}",f.account,header.id),&doc.wrapped_key).unwrap();
-        let cipher=Aes256Gcm::new_from_slice(&key).unwrap();
-        let plain=cipher.decrypt(Nonce::from_slice(&doc.nonce),Payload {msg:&doc.ciphertext,aad:&serde_json::to_vec(&doc.header).unwrap()}).unwrap();
-        let mut item:serde_json::Value=serde_json::from_slice(&plain).unwrap();
-        item["moment"]["anchor"]["username"]=serde_json::json!(if index==0 {login.as_str()} else {"owned-social-peer"});
-        item["moment"]["content"]["details"]["likes"]=if index==0 {serde_json::json!([interaction("owned-social-peer",Some(1700000001),false),interaction("owned-social-peer",Some(1700000001),false),interaction("owned-deleted",Some(1700000001),true)])} else {serde_json::json!([interaction(&login,Some(1700000002),false)])};
-        item["moment"]["content"]["details"]["comments"]=serde_json::json!([interaction(if index==0 {"owned-social-peer"} else {&login},None,false)]);
-        if index==2 {item["login"]=serde_json::json!("different-owner");}
-        doc.header.revision+=1;doc.nonce=vec![0x69;12];
-        doc.ciphertext=cipher.encrypt(Nonce::from_slice(&doc.nonce),Payload {msg:&serde_json::to_vec(&item).unwrap(),aad:&serde_json::to_vec(&doc.header).unwrap()}).unwrap();
-        f.repo.library_save(&[doc],None).unwrap();
+    let f = Fixture::new();
+    let capture = complete(&f);
+    f.app
+        .configure_moment_preservation_local(&f.account, true)
+        .unwrap();
+    for _ in 0..3 {
+        if !f
+            .app
+            .step_moment_preservation_local(&f.account)
+            .unwrap()
+            .scanning
+        {
+            break;
+        }
     }
-    let filter=CaptureFilter {conversations:vec!["owned-social-peer".into()],from:Some(1700000000),until:Some(1700000010),..Default::default()};
-    let report=f.app.capture_social_report_local(&f.account,&capture.id,&filter,"owned-social-report").unwrap();
-    assert_eq!((report.own_posts,report.observed_posts,report.unmatched_login_posts),(1,2,1));
-    assert_eq!(report.contacts.len(),1);
-    let peer=&report.contacts[0];
-    assert_eq!((peer.likes_given,peer.likes_received,peer.comments_given,peer.comments_received),(1,1,0,0));
-    assert_eq!(report.interactions_without_time,2);
-    let unbounded=CaptureFilter {from:None,until:None,..filter.clone()};
-    let report=f.app.capture_social_report_local(&f.account,&capture.id,&unbounded,"owned-social-no-dates").unwrap();
-    assert_eq!((report.contacts[0].comments_given,report.contacts[0].comments_received),(1,1));
-    for format in ["txt","html","json"] {let out=f.app.export_capture_social_local(&f.account,&capture.id,&filter,format,"owned-social-export").unwrap();assert!(String::from_utf8(out).unwrap().contains("owned-social-peer"));}
+    let login = f.reader.context.lock().unwrap().sender_id.clone();
+    let headers = f
+        .repo
+        .library_list(&f.account, "moment_preserved", None, 100)
+        .unwrap()
+        .data;
+    assert_eq!(headers.len(), 31);
+    let interaction = |username: &str, time: Option<i64>, deleted: bool| serde_json::json!({"username":username,"nickname":"自有样本","text":"评论","timestamp":time,"id":null,"id64":null,"reply_id":null,"reply_id64":null,"reply_username":"","deleted":deleted,"content_type":null,"image_count":null,"emoji_count":null});
+    for (index, header) in headers.iter().take(3).enumerate() {
+        let mut doc = f.repo.library_get(&f.account, &header.id).unwrap();
+        let key = f
+            .reader
+            .unprotect_key(
+                &format!("WeRC/library/v1/{}/{}", f.account, header.id),
+                &doc.wrapped_key,
+            )
+            .unwrap();
+        let cipher = Aes256Gcm::new_from_slice(&key).unwrap();
+        let plain = cipher
+            .decrypt(
+                Nonce::from_slice(&doc.nonce),
+                Payload {
+                    msg: &doc.ciphertext,
+                    aad: &serde_json::to_vec(&doc.header).unwrap(),
+                },
+            )
+            .unwrap();
+        let mut item: serde_json::Value = serde_json::from_slice(&plain).unwrap();
+        item["moment"]["anchor"]["username"] = serde_json::json!(if index == 0 {
+            login.as_str()
+        } else {
+            "owned-social-peer"
+        });
+        item["moment"]["content"]["details"]["likes"] = if index == 0 {
+            serde_json::json!([
+                interaction("owned-social-peer", Some(1700000001), false),
+                interaction("owned-social-peer", Some(1700000001), false),
+                interaction("owned-deleted", Some(1700000001), true)
+            ])
+        } else {
+            serde_json::json!([interaction(&login, Some(1700000002), false)])
+        };
+        item["moment"]["content"]["details"]["comments"] = serde_json::json!([interaction(
+            if index == 0 {
+                "owned-social-peer"
+            } else {
+                &login
+            },
+            None,
+            false
+        )]);
+        if index == 2 {
+            item["login"] = serde_json::json!("different-owner");
+        }
+        doc.header.revision += 1;
+        doc.nonce = vec![0x69; 12];
+        doc.ciphertext = cipher
+            .encrypt(
+                Nonce::from_slice(&doc.nonce),
+                Payload {
+                    msg: &serde_json::to_vec(&item).unwrap(),
+                    aad: &serde_json::to_vec(&doc.header).unwrap(),
+                },
+            )
+            .unwrap();
+        f.repo.library_save(&[doc], None).unwrap();
+    }
+    let filter = CaptureFilter {
+        conversations: vec!["owned-social-peer".into()],
+        from: Some(1700000000),
+        until: Some(1700000010),
+        ..Default::default()
+    };
+    let report = f
+        .app
+        .capture_social_report_local(&f.account, &capture.id, &filter, "owned-social-report")
+        .unwrap();
+    assert_eq!(
+        (
+            report.own_posts,
+            report.observed_posts,
+            report.unmatched_login_posts
+        ),
+        (1, 2, 1)
+    );
+    assert_eq!(report.contacts.len(), 1);
+    let peer = &report.contacts[0];
+    assert_eq!(
+        (
+            peer.likes_given,
+            peer.likes_received,
+            peer.comments_given,
+            peer.comments_received
+        ),
+        (1, 1, 0, 0)
+    );
+    assert_eq!(report.interactions_without_time, 2);
+    let unbounded = CaptureFilter {
+        from: None,
+        until: None,
+        ..filter.clone()
+    };
+    let report = f
+        .app
+        .capture_social_report_local(&f.account, &capture.id, &unbounded, "owned-social-no-dates")
+        .unwrap();
+    assert_eq!(
+        (
+            report.contacts[0].comments_given,
+            report.contacts[0].comments_received
+        ),
+        (1, 1)
+    );
+    for format in ["txt", "html", "json"] {
+        let out = f
+            .app
+            .export_capture_social_local(
+                &f.account,
+                &capture.id,
+                &filter,
+                format,
+                "owned-social-export",
+            )
+            .unwrap();
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .contains("owned-social-peer")
+        );
+    }
     f.app.enable_api(true);
-    for (scopes,expected) in [(vec!["messages:read".into()],403),(vec!["messages:read".into(),"moments:read".into()],200)] {
-        let token=f.app.issue_token_local("owned social read",vec![f.account.clone()],scopes,1).unwrap();
+    for (scopes, expected) in [
+        (vec!["messages:read".into()], 403),
+        (vec!["messages:read".into(), "moments:read".into()], 200),
+    ] {
+        let token = f
+            .app
+            .issue_token_local("owned social read", vec![f.account.clone()], scopes, 1)
+            .unwrap();
         let request=Request::builder().method("POST").uri("/api/v1/messages/recovery").header("Authorization",format!("Bearer {}",token.secret)).header("Content-Type","application/json").body(Body::from(serde_json::json!({"action":"social_report","account_id":f.account,"id":capture.id,"filter":filter,"request_id":"owned-social-api-0001"}).to_string())).unwrap();
-        let response=werc_http_api::router(f.app.clone()).oneshot(request).await.unwrap();assert_eq!(response.status().as_u16(),expected);
-        if expected==200 {let result:serde_json::Value=serde_json::from_slice(&to_bytes(response.into_body(),1024*1024).await.unwrap()).unwrap();assert_eq!(result["contacts"][0]["likes_received"],1);}
+        let response = werc_http_api::router(f.app.clone())
+            .oneshot(request)
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), expected);
+        if expected == 200 {
+            let result: serde_json::Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+                    .unwrap();
+            assert_eq!(result["contacts"][0]["likes_received"], 1);
+        }
     }
     assert!(f.repo.sends(&f.account).unwrap().is_empty());
 }
 
 #[tokio::test]
 async fn message_locator_requires_exact_scope_and_identity_and_rejects_conflicting_copies() {
-    use aes_gcm::{Aes256Gcm,KeyInit,Nonce,aead::{Aead,Payload}};
-    use axum::{body::{Body,to_bytes},http::Request};
-    use tower::ServiceExt;
-    let f=Fixture::new();let capture=complete(&f);
-    let mut doc=f.repo.library_get(&f.account,&format!("{}:0",capture.id)).unwrap();
-    let key=f.reader.unprotect_key(&format!("WeRC/library/v1/{}/{}",f.account,doc.header.id),&doc.wrapped_key).unwrap();
-    let cipher=Aes256Gcm::new_from_slice(&key).unwrap();
-    let plain=cipher.decrypt(Nonce::from_slice(&doc.nonce),Payload {msg:&doc.ciphertext,aad:&serde_json::to_vec(&doc.header).unwrap()}).unwrap();
-    let mut batch:serde_json::Value=serde_json::from_slice(&plain).unwrap();
-    let original=serde_json::json!({"username":"owned-locate@chatroom","source_index":0,"message":{"local_id":"1","server_id":"-1","timestamp":1702000000,"message_type":"1","text":"自动化测试原消息","content_status":"text","sender_username":"owned-member"}});
-    batch["rows"][0]=original.clone();
-    batch["rows"][1]=original.clone();batch["rows"][1]["username"]=serde_json::json!("another@chatroom");
-    let persist=|doc:&mut werc_domain::library::ProtectedDocument,batch:&serde_json::Value| {
-        doc.header.revision+=1;doc.nonce=vec![0x30+doc.header.revision as u8;12];
-        doc.ciphertext=cipher.encrypt(Nonce::from_slice(&doc.nonce),Payload{msg:&serde_json::to_vec(batch).unwrap(),aad:&serde_json::to_vec(&doc.header).unwrap()}).unwrap();
-        f.repo.library_save(std::slice::from_ref(doc),None).unwrap();
+    use aes_gcm::{
+        Aes256Gcm, KeyInit, Nonce,
+        aead::{Aead, Payload},
     };
-    persist(&mut doc,&batch);
-    let locate=||f.app.capture_message_location_local(&f.account,&capture.id,"owned-locate@chatroom","18446744073709551615","owned-locate-read");
-    let found=locate().unwrap();assert_eq!((found.position.page,found.position.row,found.copies),(0,0,1));
-    assert_eq!(f.app.capture_message_location_local(&f.account,&capture.id,"owned-locate","18446744073709551615","owned-locate-miss").err().unwrap().code,"MESSAGE_NOT_IN_CAPTURE");
-    assert_eq!(f.app.capture_message_location_local(&f.account,&capture.id,"owned-locate@chatroom","0","owned-locate-zero").err().unwrap().code,"INVALID_ARGUMENT");
-    batch["rows"][2]=original.clone();batch["rows"][2]["source_index"]=serde_json::json!(1);batch["rows"][2]["message"]["local_id"]=serde_json::json!("2");
-    persist(&mut doc,&batch);assert_eq!(locate().unwrap().copies,2);
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use tower::ServiceExt;
+    let f = Fixture::new();
+    let capture = complete(&f);
+    let mut doc = f
+        .repo
+        .library_get(&f.account, &format!("{}:0", capture.id))
+        .unwrap();
+    let key = f
+        .reader
+        .unprotect_key(
+            &format!("WeRC/library/v1/{}/{}", f.account, doc.header.id),
+            &doc.wrapped_key,
+        )
+        .unwrap();
+    let cipher = Aes256Gcm::new_from_slice(&key).unwrap();
+    let plain = cipher
+        .decrypt(
+            Nonce::from_slice(&doc.nonce),
+            Payload {
+                msg: &doc.ciphertext,
+                aad: &serde_json::to_vec(&doc.header).unwrap(),
+            },
+        )
+        .unwrap();
+    let mut batch: serde_json::Value = serde_json::from_slice(&plain).unwrap();
+    let original = serde_json::json!({"username":"owned-locate@chatroom","source_index":0,"message":{"local_id":"1","server_id":"-1","timestamp":1702000000,"message_type":"1","text":"自动化测试原消息","content_status":"text","sender_username":"owned-member"}});
+    batch["rows"][0] = original.clone();
+    batch["rows"][1] = original.clone();
+    batch["rows"][1]["username"] = serde_json::json!("another@chatroom");
+    let persist = |doc: &mut werc_domain::library::ProtectedDocument, batch: &serde_json::Value| {
+        doc.header.revision += 1;
+        doc.nonce = vec![0x30 + doc.header.revision as u8; 12];
+        doc.ciphertext = cipher
+            .encrypt(
+                Nonce::from_slice(&doc.nonce),
+                Payload {
+                    msg: &serde_json::to_vec(batch).unwrap(),
+                    aad: &serde_json::to_vec(&doc.header).unwrap(),
+                },
+            )
+            .unwrap();
+        f.repo
+            .library_save(std::slice::from_ref(doc), None)
+            .unwrap();
+    };
+    persist(&mut doc, &batch);
+    let locate = || {
+        f.app.capture_message_location_local(
+            &f.account,
+            &capture.id,
+            "owned-locate@chatroom",
+            "18446744073709551615",
+            "owned-locate-read",
+        )
+    };
+    let found = locate().unwrap();
+    assert_eq!(
+        (found.position.page, found.position.row, found.copies),
+        (0, 0, 1)
+    );
+    assert_eq!(
+        f.app
+            .capture_message_location_local(
+                &f.account,
+                &capture.id,
+                "owned-locate",
+                "18446744073709551615",
+                "owned-locate-miss"
+            )
+            .err()
+            .unwrap()
+            .code,
+        "MESSAGE_NOT_IN_CAPTURE"
+    );
+    assert_eq!(
+        f.app
+            .capture_message_location_local(
+                &f.account,
+                &capture.id,
+                "owned-locate@chatroom",
+                "0",
+                "owned-locate-zero"
+            )
+            .err()
+            .unwrap()
+            .code,
+        "INVALID_ARGUMENT"
+    );
+    batch["rows"][2] = original.clone();
+    batch["rows"][2]["source_index"] = serde_json::json!(1);
+    batch["rows"][2]["message"]["local_id"] = serde_json::json!("2");
+    persist(&mut doc, &batch);
+    assert_eq!(locate().unwrap().copies, 2);
     f.app.enable_api(true);
-    let token=f.app.issue_token_local("owned locate read",vec![f.account.clone()],vec!["messages:read".into()],1).unwrap();
+    let token = f
+        .app
+        .issue_token_local(
+            "owned locate read",
+            vec![f.account.clone()],
+            vec!["messages:read".into()],
+            1,
+        )
+        .unwrap();
     let request=Request::builder().method("POST").uri("/api/v1/messages/recovery").header("Authorization",format!("Bearer {}",token.secret)).header("Content-Type","application/json").body(Body::from(serde_json::json!({"action":"locate_message","account_id":f.account,"id":capture.id,"username":"owned-locate@chatroom","server_id":"18446744073709551615","request_id":"owned-locate-api-0001"}).to_string())).unwrap();
-    let response=werc_http_api::router(f.app.clone()).oneshot(request).await.unwrap();assert_eq!(response.status().as_u16(),200);
-    let value:serde_json::Value=serde_json::from_slice(&to_bytes(response.into_body(),1024*1024).await.unwrap()).unwrap();assert_eq!(value["copies"],2);
-    batch["rows"][2]["message"]["text"]=serde_json::json!("冲突的正文");persist(&mut doc,&batch);
-    assert_eq!(locate().err().unwrap().code,"MESSAGE_ID_AMBIGUOUS");
-    f.app.cancel_browse_local("owned-locate-cancel").unwrap();assert_eq!(f.app.capture_message_location_local(&f.account,&capture.id,"owned-locate@chatroom","-1","owned-locate-cancel").err().unwrap().code,"QUERY_CANCELED");
+    let response = werc_http_api::router(f.app.clone())
+        .oneshot(request)
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    let value: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+            .unwrap();
+    assert_eq!(value["copies"], 2);
+    batch["rows"][2]["message"]["text"] = serde_json::json!("冲突的正文");
+    persist(&mut doc, &batch);
+    assert_eq!(locate().err().unwrap().code, "MESSAGE_ID_AMBIGUOUS");
+    f.app.cancel_browse_local("owned-locate-cancel").unwrap();
+    assert_eq!(
+        f.app
+            .capture_message_location_local(
+                &f.account,
+                &capture.id,
+                "owned-locate@chatroom",
+                "-1",
+                "owned-locate-cancel"
+            )
+            .err()
+            .unwrap()
+            .code,
+        "QUERY_CANCELED"
+    );
     assert!(f.repo.sends(&f.account).unwrap().is_empty());
 }
 
 // Simulate a concurrent authenticated document update at a precise read boundary.
 fn advance_owned_document(repo: &SqliteRepository, account: &str, id: &str) {
-    use aes_gcm::{Aes256Gcm, KeyInit, Nonce, aead::{Aead, Payload}};
+    use aes_gcm::{
+        Aes256Gcm, KeyInit, Nonce,
+        aead::{Aead, Payload},
+    };
     let mut doc = repo.library_get(account, id).unwrap();
-    let key = WindowsWechatProvider.unprotect_key(
-        &format!("WeRC/library/v1/{account}/{id}"), &doc.wrapped_key).unwrap();
+    let key = WindowsWechatProvider
+        .unprotect_key(&format!("WeRC/library/v1/{account}/{id}"), &doc.wrapped_key)
+        .unwrap();
     let cipher = Aes256Gcm::new_from_slice(&key).unwrap();
-    let plain = zeroize::Zeroizing::new(cipher.decrypt(Nonce::from_slice(&doc.nonce),
-        Payload { msg: &doc.ciphertext, aad: &serde_json::to_vec(&doc.header).unwrap() }).unwrap());
+    let plain = zeroize::Zeroizing::new(
+        cipher
+            .decrypt(
+                Nonce::from_slice(&doc.nonce),
+                Payload {
+                    msg: &doc.ciphertext,
+                    aad: &serde_json::to_vec(&doc.header).unwrap(),
+                },
+            )
+            .unwrap(),
+    );
     doc.header.revision += 1;
     doc.nonce = vec![0x91; 12];
-    doc.ciphertext = cipher.encrypt(Nonce::from_slice(&doc.nonce),
-        Payload { msg: &plain, aad: &serde_json::to_vec(&doc.header).unwrap() }).unwrap();
+    doc.ciphertext = cipher
+        .encrypt(
+            Nonce::from_slice(&doc.nonce),
+            Payload {
+                msg: &plain,
+                aad: &serde_json::to_vec(&doc.header).unwrap(),
+            },
+        )
+        .unwrap();
     repo.library_save(&[doc], None).unwrap();
 }
 
@@ -2301,46 +2742,108 @@ fn advance_owned_document(repo: &SqliteRepository, account: &str, id: &str) {
 fn capture_consistency_rejects_root_update_during_export_and_chat_update_during_social() {
     let f = Fixture::new();
     let capture = complete(&f);
-    let repo = f.repo.clone(); let account = f.account.clone(); let root = capture.id.clone();
+    let repo = f.repo.clone();
+    let account = f.account.clone();
+    let root = capture.id.clone();
     *f.reader.on_unprotect.lock().unwrap() = Some((
         format!("WeRC/library/v1/{}/{}:0", f.account, capture.id),
-        Box::new(move || advance_owned_document(&repo, &account, &root))));
-    assert_eq!(f.app.capture_report_local(&f.account, &capture.id, &CaptureFilter::default(),
-        "owned-consistency-report").err().unwrap().code, "DOCUMENT_CONFLICT");
+        Box::new(move || advance_owned_document(&repo, &account, &root)),
+    ));
+    assert_eq!(
+        f.app
+            .capture_report_local(
+                &f.account,
+                &capture.id,
+                &CaptureFilter::default(),
+                "owned-consistency-report"
+            )
+            .err()
+            .unwrap()
+            .code,
+        "DOCUMENT_CONFLICT"
+    );
     // The updated document remains valid on the next request.
-    f.app.capture_report_local(&f.account, &capture.id, &CaptureFilter::default(),
-        "owned-consistency-retry").unwrap();
-    f.app.configure_moment_preservation_local(&f.account, true).unwrap();
+    f.app
+        .capture_report_local(
+            &f.account,
+            &capture.id,
+            &CaptureFilter::default(),
+            "owned-consistency-retry",
+        )
+        .unwrap();
+    f.app
+        .configure_moment_preservation_local(&f.account, true)
+        .unwrap();
     f.app.step_moment_preservation_local(&f.account).unwrap();
-    let preserved = f.repo.library_list(&f.account, "moment_preserved", None, 100).unwrap();
+    let preserved = f
+        .repo
+        .library_list(&f.account, "moment_preserved", None, 100)
+        .unwrap();
     assert!(!preserved.data.is_empty());
     for target in [capture.id.clone(), format!("{}:0", capture.id)] {
-        let repo = f.repo.clone(); let account = f.account.clone();
+        let repo = f.repo.clone();
+        let account = f.account.clone();
         *f.reader.on_unprotect.lock().unwrap() = Some((
             format!("WeRC/library/v1/{}/{}", f.account, preserved.data[0].id),
-            Box::new(move || advance_owned_document(&repo, &account, &target))));
-        assert_eq!(f.app.capture_social_report_local(&f.account, &capture.id,
-            &CaptureFilter::default(), "owned-consistency-social").err().unwrap().code,
-            "DOCUMENT_CONFLICT");
+            Box::new(move || advance_owned_document(&repo, &account, &target)),
+        ));
+        assert_eq!(
+            f.app
+                .capture_social_report_local(
+                    &f.account,
+                    &capture.id,
+                    &CaptureFilter::default(),
+                    "owned-consistency-social"
+                )
+                .err()
+                .unwrap()
+                .code,
+            "DOCUMENT_CONFLICT"
+        );
     }
-    f.app.capture_social_report_local(&f.account, &capture.id, &CaptureFilter::default(),
-        "owned-consistency-social-retry").unwrap();
+    f.app
+        .capture_social_report_local(
+            &f.account,
+            &capture.id,
+            &CaptureFilter::default(),
+            "owned-consistency-social-retry",
+        )
+        .unwrap();
 }
 
 #[test]
 fn account_removal_requires_stopped_plans_and_pending_tasks_to_finish() {
-    let f=Fixture::new();let capture=complete(&f);
-    let plan=f.app.save_export_plan_local(&f.account,None,0,plan_spec(&capture.id)).unwrap();
-    assert_eq!(f.app.remove_account_local(&f.account).err().unwrap().code,"ACCOUNT_PLAN_ACTIVE");
-    assert!(f.repo.library_get(&f.account,&capture.id).is_ok());
-    let mut spec=plan.plan.spec.clone();spec.enabled=false;
-    f.app.save_export_plan_local(&f.account,Some(&plan.id),plan.revision,spec).unwrap();
-    let asset=f.app.upload_audio_local(&f.account,owned_voice_wav()).unwrap();
-    let operation=f.app.inspect_audio_task_local(&f.account,&asset.id,"owned-removal-task-once").unwrap();
-    assert_eq!(f.app.remove_account_local(&f.account).err().unwrap().code,"ACCOUNT_BUSY");
-    assert!(f.repo.library_get(&f.account,&capture.id).is_ok());
-    f.repo.cancel_operation(&f.account,&operation.id).unwrap();
+    let f = Fixture::new();
+    let capture = complete(&f);
+    let plan = f
+        .app
+        .save_export_plan_local(&f.account, None, 0, plan_spec(&capture.id))
+        .unwrap();
+    assert_eq!(
+        f.app.remove_account_local(&f.account).err().unwrap().code,
+        "ACCOUNT_PLAN_ACTIVE"
+    );
+    assert!(f.repo.library_get(&f.account, &capture.id).is_ok());
+    let mut spec = plan.plan.spec.clone();
+    spec.enabled = false;
+    f.app
+        .save_export_plan_local(&f.account, Some(&plan.id), plan.revision, spec)
+        .unwrap();
+    let asset = f
+        .app
+        .upload_audio_local(&f.account, owned_voice_wav())
+        .unwrap();
+    let operation = f
+        .app
+        .inspect_audio_task_local(&f.account, &asset.id, "owned-removal-task-once")
+        .unwrap();
+    assert_eq!(
+        f.app.remove_account_local(&f.account).err().unwrap().code,
+        "ACCOUNT_BUSY"
+    );
+    assert!(f.repo.library_get(&f.account, &capture.id).is_ok());
+    f.repo.cancel_operation(&f.account, &operation.id).unwrap();
     f.app.remove_account_local(&f.account).unwrap();
     assert!(f.repo.accounts().unwrap().is_empty());
-    assert!(f.repo.library_get(&f.account,&capture.id).is_err());
+    assert!(f.repo.library_get(&f.account, &capture.id).is_err());
 }
