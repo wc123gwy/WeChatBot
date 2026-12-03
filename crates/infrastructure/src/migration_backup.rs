@@ -6,7 +6,7 @@ pub(crate) fn before_upgrade(connection: &Connection, path: &Path) -> AppResult<
     let version: i64 = connection
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(|_| AppError::internal())?;
-    if !(1..23).contains(&version) {
+    if !(1..CURRENT_SCHEMA_VERSION).contains(&version) {
         return Ok(());
     }
     let boundary = if version < 9 { 9 } else { version + 1 };

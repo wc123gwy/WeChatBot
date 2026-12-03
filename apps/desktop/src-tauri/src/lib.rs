@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex};
 use tauri::{
     Manager, State,
     menu::{Menu, MenuItem},
-    tray::TrayIconBuilder,
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
 use werc_application::{Application, TokenValidity};
 use werc_domain::connection::{ClientBinding, ClientInstallation, DiscoveryReport, KeyStatus};
@@ -663,6 +663,14 @@ fn finish_smoke(app: tauri::AppHandle, state: State<'_, DesktopState>) -> Result
     Ok(())
 }
 
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
 fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let directory = profile_directory::selected(std::env::args_os().skip(1))?
         .unwrap_or(app.path().app_local_data_dir()?);
@@ -976,13 +984,19 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
     let mut tray = TrayIconBuilder::new()
         .tooltip("WeRC · API 随桌面运行")
         .menu(&menu)
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            "show" => {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
             }
+        })
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "show" => show_main_window(app),
             "quit" => {
                 app.state::<DesktopState>().application.enable_api(false);
                 let _ = app.state::<DesktopState>().native_provider.disconnect(None);

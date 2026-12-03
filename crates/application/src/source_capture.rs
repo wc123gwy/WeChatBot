@@ -395,6 +395,19 @@ impl Application {
         id: &str,
         index: u64,
     ) -> AppResult<CapturePage> {
+        let mut page = self.source_capture_identity_page_local(account, id, index)?;
+        for row in &mut page.rows {
+            row.message.metadata.zeroize();
+        }
+        Ok(page)
+    }
+    // Internal only: compare the full native content before stripping transport metadata.
+    pub(crate) fn source_capture_identity_page_local(
+        &self,
+        account: &str,
+        id: &str,
+        index: u64,
+    ) -> AppResult<CapturePage> {
         let (_, capture): (_, Capture) = self.open_document(account, id, "source_capture")?;
         if index >= capture.pages {
             return Err(AppError::new("NOT_FOUND", "补读页尚未保存"));
@@ -406,7 +419,6 @@ impl Application {
         }
         for row in &mut batch.rows {
             row.app_subtype = capture_subtype(&row.message);
-            row.message.metadata.zeroize();
         }
         Ok(CapturePage {
             revision: page_header.revision,

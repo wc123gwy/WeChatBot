@@ -100,7 +100,8 @@ impl IntoResponse for ApiError {
             "ACCOUNT_NOT_FOUND"
             | "ASSET_NOT_FOUND"
             | "OPERATION_NOT_FOUND"
-            | "SOURCE_NOT_FOUND" => StatusCode::NOT_FOUND,
+            | "SOURCE_NOT_FOUND"
+            | "MESSAGE_NOT_IN_CAPTURE" => StatusCode::NOT_FOUND,
             "EMOTICON_LAYOUT_UNSUPPORTED"
             | "RECEIVED_EMOTICON_INVALID"
             | "FORWARD_MEDIA_INVALID"
@@ -120,7 +121,8 @@ impl IntoResponse for ApiError {
             | "SOURCE_CONFLICT"
             | "LIVE_CONTACT_ANCHOR_CHANGED"
             | "LIVE_SESSION_ANCHOR_CHANGED"
-            | "LIVE_SOURCE_REPLACED" => StatusCode::CONFLICT,
+            | "LIVE_SOURCE_REPLACED"
+            | "MESSAGE_ID_AMBIGUOUS" => StatusCode::CONFLICT,
             "QUERY_CANCELED" => StatusCode::CONFLICT,
             "QUERY_TIMEOUT" | "LIVE_READ_TIMEOUT" | "LIVE_WORKER_TIMEOUT" => {
                 StatusCode::REQUEST_TIMEOUT

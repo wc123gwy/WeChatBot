@@ -29,6 +29,34 @@ use uuid::Uuid;
 use werc_application::ports::Repository;
 use werc_domain::{Account, AccountState, AppError, AppResult, Event, Principal, TokenInfo};
 
+const MIGRATIONS: &[&str] = & [
+    include_str!("../migrations/0001.sql"),
+    include_str!("../migrations/0002.sql"),
+    include_str!("../migrations/0003.sql"),
+    include_str!("../migrations/0004.sql"),
+    include_str!("../migrations/0005.sql"),
+    include_str!("../migrations/0006.sql"),
+    include_str!("../migrations/0007.sql"),
+    include_str!("../migrations/0008.sql"),
+    include_str!("../migrations/0009.sql"),
+    include_str!("../migrations/0010.sql"),
+    include_str!("../migrations/0011.sql"),
+    include_str!("../migrations/0012.sql"),
+    include_str!("../migrations/0013.sql"),
+    include_str!("../migrations/0014.sql"),
+    include_str!("../migrations/0015.sql"),
+    include_str!("../migrations/0016.sql"),
+    include_str!("../migrations/0017.sql"),
+    include_str!("../migrations/0018.sql"),
+    include_str!("../migrations/0019.sql"),
+    include_str!("../migrations/0020.sql"),
+    include_str!("../migrations/0021.sql"),
+    include_str!("../migrations/0022.sql"),
+    include_str!("../migrations/0023.sql"),
+];
+
+pub const CURRENT_SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
+
 pub struct SqliteRepository {
     connection: Mutex<Connection>,
 }
@@ -69,38 +97,13 @@ impl SqliteRepository {
         let version: i64 = connection
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(|_| AppError::internal())?;
-        let migrations = [
-            include_str!("../migrations/0001.sql"),
-            include_str!("../migrations/0002.sql"),
-            include_str!("../migrations/0003.sql"),
-            include_str!("../migrations/0004.sql"),
-            include_str!("../migrations/0005.sql"),
-            include_str!("../migrations/0006.sql"),
-            include_str!("../migrations/0007.sql"),
-            include_str!("../migrations/0008.sql"),
-            include_str!("../migrations/0009.sql"),
-            include_str!("../migrations/0010.sql"),
-            include_str!("../migrations/0011.sql"),
-            include_str!("../migrations/0012.sql"),
-            include_str!("../migrations/0013.sql"),
-            include_str!("../migrations/0014.sql"),
-            include_str!("../migrations/0015.sql"),
-            include_str!("../migrations/0016.sql"),
-            include_str!("../migrations/0017.sql"),
-            include_str!("../migrations/0018.sql"),
-            include_str!("../migrations/0019.sql"),
-            include_str!("../migrations/0020.sql"),
-            include_str!("../migrations/0021.sql"),
-            include_str!("../migrations/0022.sql"),
-            include_str!("../migrations/0023.sql"),
-        ];
-        if version < 0 || version as usize > migrations.len() {
+        if version < 0 || version > CURRENT_SCHEMA_VERSION {
             return Err(AppError::new(
                 "STORE_VERSION_UNSUPPORTED",
                 "产品数据库由更高版本创建",
             ));
         }
-        for (index, migration) in migrations.iter().enumerate() {
+        for (index, migration) in MIGRATIONS.iter().enumerate() {
             let tx = connection
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .map_err(|_| AppError::internal())?;

@@ -123,19 +123,19 @@ pub struct ReceivedRoute {
     pub receiver: String,
     pub conversation: String,
 }
+pub(crate) fn routed_identity(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() < 128
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'@'))
+}
 impl ReceivedRoute {
     pub fn valid_for(&self, login: &str) -> bool {
-        fn id(value: &str) -> bool {
-            !value.is_empty()
-                && value.len() < 128
-                && value
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'@'))
-        }
-        id(login)
-            && id(&self.sender)
-            && id(&self.receiver)
-            && id(&self.conversation)
+        routed_identity(login)
+            && routed_identity(&self.sender)
+            && routed_identity(&self.receiver)
+            && routed_identity(&self.conversation)
             && if self.sender == login {
                 self.conversation == self.receiver
             } else {
@@ -157,6 +157,8 @@ pub struct ReceivedTextRow {
     pub payload: ReceivedTextPayload,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub card: Option<crate::message_card::DisplayContent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quote: Option<crate::message_card::InboundQuote>,
 }
 #[derive(Serialize)]
 pub struct ReceiveProgress {

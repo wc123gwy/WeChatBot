@@ -303,13 +303,12 @@ impl Application {
             .into_iter()
             .map(|(position, record)| {
                 let payload = self.decrypt_received_text(account, record)?;
-                let card = payload.message.metadata.as_deref().and_then(|body| {
-                    werc_domain::message_card::display(payload.message.message_type, body)
-                });
+                let (card, quote) = werc_domain::message_card::display_received(&payload);
                 Ok(ReceivedTextRow {
                     position,
                     payload,
                     card,
+                    quote,
                 })
             })
             .collect()

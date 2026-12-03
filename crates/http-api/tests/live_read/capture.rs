@@ -2681,9 +2681,41 @@ async fn message_locator_requires_exact_scope_and_identity_and_rejects_conflicti
         serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
             .unwrap();
     assert_eq!(value["copies"], 2);
-    batch["rows"][2]["message"]["text"] = serde_json::json!("冲突的正文");
+    let lookup = |username: &str, server_id: &str| {
+        Request::builder().method("POST").uri("/api/v1/messages/recovery")
+            .header("Authorization", format!("Bearer {}", token.secret))
+            .header("Content-Type", "application/json")
+            .body(Body::from(serde_json::json!({"action":"locate_message","account_id":f.account,"id":capture.id,"username":username,"server_id":server_id,"request_id":"owned-locate-api-check"}).to_string())).unwrap()
+    };
+    for (conversation, id) in [
+        ("owned-locate@chatroom", "18446744073709551614"),
+        ("owned-locate", "18446744073709551615"),
+    ] {
+        let response = werc_http_api::router(f.app.clone())
+            .oneshot(lookup(conversation, id))
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 404);
+        let value: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1 << 20).await.unwrap())
+                .unwrap();
+        assert_eq!(value["error"]["code"], "MESSAGE_NOT_IN_CAPTURE");
+    }
+    batch["rows"][2]["message"]["metadata"] = serde_json::json!(
+        "<msg><appmsg><type>5</type><title>Different metadata</title></appmsg></msg>"
+    );
     persist(&mut doc, &batch);
     assert_eq!(locate().err().unwrap().code, "MESSAGE_ID_AMBIGUOUS");
+    let public = f
+        .app
+        .source_capture_page_local(&f.account, &capture.id, 0)
+        .unwrap();
+    assert!(public.rows[2].message.metadata.is_none());
+    let response = werc_http_api::router(f.app.clone())
+        .oneshot(lookup("owned-locate@chatroom", "18446744073709551615"))
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 409);
     f.app.cancel_browse_local("owned-locate-cancel").unwrap();
     assert_eq!(
         f.app

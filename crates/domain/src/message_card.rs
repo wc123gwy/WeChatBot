@@ -4,6 +4,8 @@ use serde::Serialize;
 use zeroize::{Zeroize, Zeroizing};
 pub mod forward_file;
 pub mod forward_media;
+mod inbound_quote;
+pub use inbound_quote::{InboundQuote, QuoteTarget, display_received};
 mod record_detail;
 mod record_tree;
 pub mod records;
@@ -201,6 +203,8 @@ fn keep_text(name: &str) -> bool {
             | "replacemsg"
             | "newmsgid"
             | "svrid"
+            | "fromusr"
+            | "chatusr"
             | "session"
             | "voipmsg"
             | "title"
@@ -446,6 +450,11 @@ pub fn quote_matches(
 
 pub fn parse(xml: &str) -> Result<Option<MessageCard>, &'static str> {
     let root = document(xml)?;
+    let (app, kind) = app_node(&root)?;
+    parse_app(app, kind)
+}
+
+fn app_node(root: &Node) -> Result<(&Node, u32), &'static str> {
     if root.name != "msg" {
         return Err(INVALID);
     }
@@ -455,6 +464,10 @@ pub fn parse(xml: &str) -> Result<Option<MessageCard>, &'static str> {
         .trim()
         .parse::<u32>()
         .map_err(|_| INVALID)?;
+    Ok((app, kind))
+}
+
+fn parse_app(app: &Node, kind: u32) -> Result<Option<MessageCard>, &'static str> {
     Ok(Some(match kind {
         3 | 4 | 33 | 36 => MessageCard::AppShare {
             category: match kind {

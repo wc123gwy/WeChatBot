@@ -214,6 +214,187 @@ async fn bot_stream_forwards_both_conversations_resumes_and_closes_on_revocation
     assert!(frame(&mut resumed).await.contains("stream.closed"));
 }
 
+#[tokio::test]
+async fn inbound_native_quotes_use_the_same_verified_projection_in_http_sse_and_mcp() {
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use http_body_util::BodyExt;
+    use serde_json::{Value, json};
+    use tower::ServiceExt;
+    let f = Fixture::new();
+    let login = f.provider.context.lock().unwrap().sender_id.clone();
+    let private = "owned-peer";
+    let group = "owned-room@chatroom";
+    let samples = [
+        (
+            private,
+            "",
+            "reply &amp; more",
+            "<type>1</type><fromusr>owned-peer</fromusr><svrid>9007199254741993</svrid><content>private original</content>",
+        ),
+        (
+            group,
+            "different-current-reply-author:\n",
+            "group reply",
+            "<type>1</type><fromusr>owned-room@chatroom</fromusr><chatusr>owned-original-author</chatusr><svrid>18446744073709551615</svrid><content>group original</content>",
+        ),
+        (
+            group,
+            "different-current-reply-author:\n",
+            "reply without author",
+            "<type>49</type><fromusr>owned-room@chatroom</fromusr><displayname>only a nickname</displayname><svrid>9007199254741995</svrid><content><![CDATA[<msg><appmsg><type>5</type><title>card preview</title><url>https://example.invalid/public</url><thumburl>https://example.invalid/thumb</thumburl></appmsg></msg>]]></content>",
+        ),
+        (
+            private,
+            "",
+            "reply with missing original",
+            "<type>3</type><fromusr>owned-peer</fromusr><svrid>-9007199254741999</svrid><content><![CDATA[<msg><img thumburl='https://example.invalid/thumb'/></msg>]]></content>",
+        ),
+        (
+            group,
+            "",
+            "reply with mismatched conversation",
+            "<type>1</type><fromusr>another-room@chatroom</fromusr><chatusr>owned-original-author</chatusr><svrid>9007199254741997</svrid>",
+        ),
+        (
+            group,
+            "",
+            "reply with ambiguous identity",
+            "<type>1</type><fromusr>owned-room@chatroom</fromusr><chatusr>owned-original-author</chatusr><svrid>9007199254741999</svrid><svrid>9007199254742000</svrid>",
+        ),
+        (private, "", "reply without reference metadata", ""),
+    ];
+    for (i, (conversation, prefix, reply, reference)) in samples.iter().enumerate() {
+        *f.provider.route.lock().unwrap() = Some(ReceivedRoute {
+            sender: (*conversation).into(),
+            receiver: login.clone(),
+            conversation: (*conversation).into(),
+        });
+        let reference = if reference.is_empty() {
+            String::new()
+        } else {
+            format!("<refermsg>{reference}</refermsg>")
+        };
+        *f.provider.pending.lock().unwrap() = Some(ReceivedText {
+            sequence: i as u64 + 1,
+            native_message_id: (100 + i).to_string(),
+            text: String::new(),
+            message_type: 49,
+            metadata: Some(format!(
+                "{prefix}<msg><appmsg><type>57</type><title>{reply}</title>{reference}</appmsg></msg>"
+            )),
+        });
+        assert!(f.step().unwrap().stored);
+    }
+    f.message(samples.len() as u64 + 1, "800");
+    assert!(f.step().unwrap().stored);
+    let token = f
+        .app
+        .issue_token_local(
+            "owned quote read",
+            vec![f.account.clone()],
+            vec!["messages:read".into()],
+            1,
+        )
+        .unwrap();
+    f.app.enable_api(true);
+    let router = werc_http_api::router(Arc::new(f.app));
+    let request = |path: &str| {
+        Request::builder()
+            .uri(path)
+            .header("authorization", format!("Bearer {}", token.secret))
+    };
+    let account = &f.account;
+    let list = router
+        .clone()
+        .oneshot(
+            request(&format!(
+                "/api/v1/messages/native?account_id={account}&after=0"
+            ))
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(list.status().as_u16(), 200);
+    let json: Value =
+        serde_json::from_slice(&to_bytes(list.into_body(), 1 << 20).await.unwrap()).unwrap();
+    let rows = json["data"].as_array().unwrap();
+    assert_eq!(rows.len(), samples.len() + 1);
+    let expected = [
+        json!({"reply_text":"reply & more","target":{"conversation":private,"server_id":"9007199254741993","message_type":1,"text":"private original","preview":null,"author_id":private}}),
+        json!({"reply_text":"group reply","target":{"conversation":group,"server_id":"18446744073709551615","message_type":1,"text":"group original","preview":null,"author_id":"owned-original-author"}}),
+        json!({"reply_text":"reply without author","target":{"conversation":group,"server_id":"9007199254741995","message_type":49,"text":null,"preview":"card preview","author_id":null}}),
+        json!({"reply_text":"reply with missing original","target":{"conversation":private,"server_id":"-9007199254741999","message_type":3,"text":null,"preview":null,"author_id":private}}),
+        json!({"reply_text":"reply with mismatched conversation","target":{"conversation":null,"server_id":"9007199254741997","message_type":1,"text":null,"preview":null,"author_id":null}}),
+        json!({"reply_text":"reply with ambiguous identity","target":{"conversation":group,"server_id":null,"message_type":1,"text":null,"preview":null,"author_id":null}}),
+        json!({"reply_text":"reply without reference metadata","target":{"conversation":null,"server_id":null,"message_type":null,"text":null,"preview":null,"author_id":null}}),
+    ];
+    for (row, quote) in rows.iter().zip(&expected) {
+        assert_eq!(&row["quote"], quote);
+        assert_eq!(row["payload"]["message"]["text"], "");
+    }
+    assert_eq!(rows[1]["card"]["text"], "group reply");
+    assert!(rows.last().unwrap().get("quote").is_none());
+
+    let events = router
+        .clone()
+        .oneshot(
+            request(&format!(
+                "/api/v1/messages/native/stream?account_id={account}&after=0"
+            ))
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(events.status().as_u16(), 200);
+    let mut body = events.into_body();
+    let mut pending = String::new();
+    let mut quotes = Vec::new();
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while quotes.len() < expected.len() {
+            let bytes = body.frame().await.unwrap().unwrap().into_data().unwrap();
+            pending.push_str(std::str::from_utf8(&bytes).unwrap());
+            while let Some((frame, remaining)) = pending.split_once("\n\n") {
+                if frame.lines().any(|line| line == "event: message.received") {
+                    let data = frame
+                        .lines()
+                        .find_map(|line| line.strip_prefix("data: "))
+                        .unwrap();
+                    let value: Value = serde_json::from_str(data).unwrap();
+                    if let Some(quote) = value.get("quote") {
+                        quotes.push(quote.clone());
+                    }
+                }
+                pending = remaining.to_owned();
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(quotes, expected);
+
+    let rpc = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_messages","arguments":{"account_id":account,"after":0}}});
+    let mcp = router
+        .oneshot(
+            request("/mcp/read")
+                .method("POST")
+                .header("content-type", "application/json")
+                .body(Body::from(rpc.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(mcp.status().as_u16(), 200);
+    let value: Value =
+        serde_json::from_slice(&to_bytes(mcp.into_body(), 1 << 20).await.unwrap()).unwrap();
+    assert_eq!(value["result"]["structuredContent"]["data"], json["data"]);
+    assert!(f.repo.sends(account).unwrap().is_empty());
+}
+
 fn video_observation(f: &Fixture) -> i64 {
     *f.provider.pending.lock().unwrap() = Some(ReceivedText {
         sequence: 1,
@@ -1131,7 +1312,7 @@ fn v11_wal_upgrade_preserves_existing_protected_bytes_and_verified_backup() {
     assert_eq!(
         old.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        22
+        werc_infrastructure::CURRENT_SCHEMA_VERSION
     );
     let backups = std::fs::read_dir(&dir)
         .unwrap()

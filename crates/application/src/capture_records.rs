@@ -77,11 +77,11 @@ impl Application {
         request_id: &str,
     ) -> AppResult<MessageLocation> {
         use sha2::{Digest, Sha256};
-        if !werc_domain::live::valid_live_username(username) || server_key(server).is_none() {
-            return Err(AppError::new(
-                "INVALID_ARGUMENT",
-                "请提供精确会话账号和非零服务端消息编号",
-            ));
+        let invalid =
+            || AppError::new("INVALID_ARGUMENT", "请提供精确会话账号和非零服务端消息编号");
+        let server = server_key(server).ok_or_else(invalid)?;
+        if !werc_domain::live::valid_live_username(username) {
+            return Err(invalid());
         }
         let header = self.repository.library_get(account, id)?.header;
         let pages = self.source_capture_status_local(account, id)?.pages;
@@ -92,14 +92,14 @@ impl Application {
             conversations: vec![username.into()],
             ..Default::default()
         };
-        let (complete, _, _) = self.visit_capture_positions_local(
+        let (complete, _, _) = self.visit_capture_positions_for_identity_local(
             account,
             id,
             &filter,
             request_id,
             |page, row, record| {
                 let m = &record.message;
-                if m.server_id.as_deref().and_then(server_key) != server_key(server) {
+                if m.server_id.as_deref().and_then(server_key) != Some(server) {
                     return Ok(());
                 }
                 let signature = Sha256::digest(

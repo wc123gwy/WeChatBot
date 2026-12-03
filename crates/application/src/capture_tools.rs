@@ -482,13 +482,44 @@ impl Application {
         let lease = self.browse_lease(request_id)?.for_local_archive();
         self.visit_capture_positions_checked(account, id, filter, || lease.check(), visit)
     }
+    pub(crate) fn visit_capture_positions_for_identity_local(
+        &self,
+        account: &str,
+        id: &str,
+        filter: &CaptureFilter,
+        request_id: &str,
+        visit: impl FnMut(u64, usize, CaptureRow) -> AppResult<()>,
+    ) -> AppResult<(bool, u64, u64)> {
+        let lease = self.browse_lease(request_id)?.for_local_archive();
+        self.visit_capture_positions_with(
+            account,
+            id,
+            filter,
+            || lease.check(),
+            visit,
+            |index| self.source_capture_identity_page_local(account, id, index),
+        )
+    }
     pub(crate) fn visit_capture_positions_checked(
         &self,
         account: &str,
         id: &str,
         filter: &CaptureFilter,
         check: impl Fn() -> AppResult<()>,
+        visit: impl FnMut(u64, usize, CaptureRow) -> AppResult<()>,
+    ) -> AppResult<(bool, u64, u64)> {
+        self.visit_capture_positions_with(account, id, filter, check, visit, |index| {
+            self.source_capture_page_local(account, id, index)
+        })
+    }
+    fn visit_capture_positions_with(
+        &self,
+        account: &str,
+        id: &str,
+        filter: &CaptureFilter,
+        check: impl Fn() -> AppResult<()>,
         mut visit: impl FnMut(u64, usize, CaptureRow) -> AppResult<()>,
+        page_at: impl Fn(u64) -> AppResult<crate::source_capture::CapturePage>,
     ) -> AppResult<(bool, u64, u64)> {
         if !filter.valid() {
             return Err(AppError::new("INVALID_ARGUMENT", "会话或日期筛选无效"));
@@ -500,7 +531,7 @@ impl Application {
         let mut revisions = Vec::new();
         for index in 0..status.pages {
             check()?;
-            let page = self.source_capture_page_local(account, id, index)?;
+            let page = page_at(index)?;
             revisions.push(page.revision);
             for (position, row) in page.rows.into_iter().enumerate() {
                 if row.message.content_status == "deleted_local" || !filter.matches(&row) {

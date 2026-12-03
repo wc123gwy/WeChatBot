@@ -19,7 +19,7 @@
     "/api/v1/messages/native": {
       "get": {
         "operationId": "nativeReceivedTexts",
-        "description": "查询已加密保存的原生会话文字或媒体类型/元数据观测，不触发微信连接。需要messages:read和资料范围授权，输出前再次鉴权。正文、原生ID和metadata只在授权输出时解密；message_type缺省为1表示文字，其他类型text为空，metadata为有界原始元数据，不代表下载完成或可播放媒体。原始元数据可能含敏感媒体标识，只能在授权范围内处理。历史不完整，cursor.gaps记录连接前、重连或溢出的未补齐区间；不代表服务器发送回执。 schema3新增route={sender,receiver,conversation}，一个端点必须等于已认证登录身份；target_id为实际会话。sender_id始终是登录身份，不能作为消息作者。群信封不能当作成员身份。旧schema1/2仍为filehelper，route缺省，不推断方向。",
+        "description": "查询已加密保存的原生会话文字或媒体类型/元数据观测，不触发微信连接。需要messages:read和资料范围授权，输出前再次鉴权。正文、原生ID和metadata只在授权输出时解密；message_type缺省为1表示文字，其他类型text为空，metadata为有界原始元数据，不代表下载完成或可播放媒体。原始元数据可能含敏感媒体标识，只能在授权范围内处理。历史不完整，cursor.gaps记录连接前、重连或溢出的未补齐区间；不代表服务器发送回执。 schema3新增route={sender,receiver,conversation}，一个端点必须等于已认证登录身份；target_id为实际会话。sender_id始终是登录身份，不能作为消息作者。群信封不能当作成员身份。旧schema1/2仍为filehelper，route缺省，不推断方向。原生引用额外提供 quote，分开回复正文和原消息的身份及文本预览。",
         "parameters": [
           {
             "name": "account_id",
@@ -3821,7 +3821,7 @@
     "/api/v1/messages/native/stream": {
       "get": {
         "operationId": "nativeMessageStream",
-        "description": "当前账号全部已持久原生消息的SSE，不按会话/名单/免打扰过滤。message.received事件id为产品消息position；保存最后处理成功id，重连Last-Event-ID覆盖after；默认0从已保存最早消息补发。消息流与events/stream游标不可混用。receive.status报告缺口，不宣称完整历史；stream.closed为鉴权/读取故障。",
+        "description": "当前账号全部已持久原生消息的SSE，不按会话/名单/免打扰过滤。message.received事件id为产品消息position；保存最后处理成功id，重连Last-Event-ID覆盖after；默认0从已保存最早消息补发。消息流与events/stream游标不可混用。receive.status报告缺口，不宣称完整历史；stream.closed为鉴权/读取故障。message.received 与原生观测列表使用同样的可选 quote 字段。",
         "responses": {
           "200": {
             "description": "SSE持久消息位置与接收状态",
@@ -4296,7 +4296,7 @@
       "post": {
         "operationId": "manageSourceCaptures",
         "summary": "跨会话补读与保存进度",
-        "description": "所有操作要求messages:read及账号范围；start/step另要求exports:create。start 可省略 view_id，使用当前登录已完成首轮后台扫描的全部本地分片；status 查询任务元数据，step 每次推进一页，暂停时停止推进即可。页面与检查点加密原子保存。补读仅覆盖已选择本地来源，不清除原生接收缺口、不代表服务器完整历史；导入副本可读不可续读。列表返回data/next_cursor；页面返回rows/revision/next_page。 media_catalog跨页返回data/next，可按类型/保存状态/会话筛选，额外要求media:read。records按分类/时间/会话/内容筛选专项记录，返回data/next/scanned/unreadable，金额及状态仅为消息观察值。media_*写操作要求media:write与exports:create；transcript_step要求media:read与operations:create。所有原权限在输出前重验。",
+        "description": "所有操作要求messages:read及账号范围；start/step另要求exports:create。start 可省略 view_id，使用当前登录已完成首轮后台扫描的全部本地分片；status 查询任务元数据，step 每次推进一页，暂停时停止推进即可。页面与检查点加密原子保存。补读仅覆盖已选择本地来源，不清除原生接收缺口、不代表服务器完整历史；导入副本可读不可续读。列表返回data/next_cursor；页面返回rows/revision/next_page。locate_message 按归档账号、精确会话和完整服务器 ID 字符串返回 position{page,row}，找不到或有冲突时不按正文猜。 media_catalog跨页返回data/next，可按类型/保存状态/会话筛选，额外要求media:read。records按分类/时间/会话/内容筛选专项记录，返回data/next/scanned/unreadable，金额及状态仅为消息观察值。media_*写操作要求media:write与exports:create；transcript_step要求media:read与operations:create。所有原权限在输出前重验。",
         "responses": {
           "200": {
             "description": "本机操作结果",
@@ -4317,8 +4317,11 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "404": {
+            "description": "所选归档未保存可定位的原消息（MESSAGE_NOT_IN_CAPTURE）"
+          },
           "409": {
-            "description": "版本冲突、连接变化或任务被取消、或当前本地分片尚未全部通过认证（RECOVERY_SOURCES_PENDING）"
+            "description": "精确消息 ID 的副本冲突（MESSAGE_ID_AMBIGUOUS）、版本冲突、连接变化或任务被取消，或当前本地分片尚未全部通过认证（RECOVERY_SOURCES_PENDING）"
           },
           "500": {
             "description": "读取、存储或本机组件错误"
@@ -8929,6 +8932,79 @@
           }
         }
       },
+      "NativeInboundQuote": {
+        "type": "object",
+        "required": [
+          "reply_text",
+          "target"
+        ],
+        "properties": {
+          "reply_text": {
+            "type": "string",
+            "description": "本条回复正文。"
+          },
+          "target": {
+            "type": "object",
+            "required": [
+              "conversation",
+              "server_id",
+              "message_type",
+              "text",
+              "preview",
+              "author_id"
+            ],
+            "properties": {
+              "conversation": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "与经过认证的会话路由相符的原消息会话；不能核实时为 null。"
+              },
+              "server_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 20,
+                "pattern": "^-?[1-9][0-9]{0,19}$",
+                "description": "从原生引用读取的完整 64 位服务端 ID；保持字符串。需要同时有 conversation 才能精确回查。"
+              },
+              "message_type": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "text": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "类型为普通文字时，引用内携带的文本；不保证原消息仍可读取。"
+              },
+              "preview": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "引用中可解析的卡片标题；不含缩略图、传输 URL 或媒体。"
+              },
+              "author_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "原生引用字段明确标识、且与已认证会话一致的原作者账号；未知为 null。"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
       "NativeReceivedPage": {
         "type": "object",
         "required": [
@@ -8954,6 +9030,9 @@
                 },
                 "payload": {
                   "$ref": "#/components/schemas/NativeReceivedPayload"
+                },
+                "quote": {
+                  "$ref": "#/components/schemas/NativeInboundQuote"
                 },
                 "card": {
                   "oneOf": [

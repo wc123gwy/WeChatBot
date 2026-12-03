@@ -68,9 +68,21 @@ members为1至8个不同的精确账号，不接受昵称或@所有人。客户�
 
 短轮询可使用 `/api/v1/messages/native?account_id=...&after=0`，用返回的 next_cursor 继续。平台事件流的 event_id 与消息流的 position **是两个不同游标**，分别保存。不能用原生 sequence 代替跨重连位置。
 
+私聊和群聊的原生引用使用同一个可选字段 `quote`，见 SSE `message.received`、原生观测列表和 MCP `get_messages`。权限为 `messages:read` 加当前账号范围。普通消息没有该字段。示例为脱敏数据：
+
+```json
+{"quote":{"reply_text":"收到，我来跟进。","target":{"conversation":"example-group@chatroom","server_id":"18446744073709551615","message_type":1,"text":"请确认时间。","preview":null,"author_id":"example-member"}}}
+```
+
+`reply_text` 是本条回复；`target.text` 是引用内携带的普通文字，`target.preview` 是可解析的卡片标题，二者都不是对当前原消息可用性的判断。`server_id` 是原消息完整服务器 ID，请保持字符串；本条回复的 `position` / `payload.message.native_message_id` 是另一条记录。`author_id` 只取能与认证会话对应的原生引用字段：私聊取匹配会话参与者的原作者，群聊须有匹配群 ID 和单独的原作者账号。证据不足为 `null`，勿从旧展示字段 `card.author`、昵称、群信封或回复者推断。`conversation` 或 `server_id` 缺失时不能精确回查。引用不提供缩略图或原媒体；旧 `payload.message.metadata` 仍是原始元数据，请勿写入日志。
+
 接收图片：`POST /api/v1/messages/native/{position}/image?account_id=...` 下载，成功后用同路径 `GET` 读取 PNG。若返回 HTTP 422、`error.code=RECEIVED_MEDIA_INVALID`、`error.retryable=false`，表示消息类型或元数据不受支持，不要对相同记录原样重试。HTTP 429 表示另一媒体下载正在进行。
 
 ## 历史补读与导出
+
+按引用回查：向 `POST /api/v1/messages/recovery` 发送 `{"action":"locate_message","account_id":"acct_example","id":"capture_example","username":"example-group@chatroom","server_id":"18446744073709551615","request_id":"quote-lookup-example-01"}`。`id` 为所选本地归档，`username`、`server_id` 对应 `quote.target`；权限为 `messages:read` 加当前账号范围。MCP 可用 `api_read` 转发同一请求。成功返回 `position.page` 和 `position.row`，用同路径 `"action":"page"`、`"index":position.page` 读取该行；读取时核对会话及完整 ID。归档没有该消息返回 `404 MESSAGE_NOT_IN_CAPTURE`，冲突副本返回 `409 MESSAGE_ID_AMBIGUOUS`。它不搜索相似正文，也不从微信服务器恢复缺失记录。
+
+精确归档定位和分页不返回公开卡片 URL。若已另行在实时会话视图找到同一原消息，支持的卡片可能有显式 HTTP(S) 展示地址；引用标题、缩略图和媒体传输地址都不是替代。只有已经归档的媒体可用 `POST /api/v1/messages/recovery/media/content` 读取：传 `account_id`、归档 `id`、`index`、`row`、`request_id`，需要 `messages:read`、`media:read` 和账号范围。返回该消息关联的已保存内容，格式可能已转换；没有归档内容则返回 404，不保证拿到逐字节的微信原始文件。
 
 - 看自动补读进度：`GET /api/v1/messages/recovered/status?account_id=账号ID`。按位置取已保存记录用 `GET /api/v1/messages/recovered`，持续订阅用 `/api/v1/messages/recovered/stream`。补读仅覆盖本机微信已保存的数据，重叠结果按 `id` 和 `content_digest` 合并。
 - 建立可导出归档：向 `POST /api/v1/messages/recovery` 发送 `{"action":"start","account_id":"账号ID"}`，可加 Unix 秒级 `from`、`until`。省略 `view_id` 时使用当前登录已完成首轮后台扫描的本地分片；若返回 `RECOVERY_SOURCES_PENDING`，看自动补读状态再试。保留返回的 `id`，用 `action: status` 查看进度，用 `action: step` 携带 `id` 和唯一 `request_id` 逐页推进，直到 `complete_selected_sources` 为真。暂停时停止发 `step`，续跑使用原 `id`。若建任务后响应丢失，先用 `list` 查找之前建立的任务。

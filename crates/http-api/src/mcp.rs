@@ -45,7 +45,7 @@ fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "get_messages",
-            description: "读取持久化原生消息；不按会话或免打扰过滤。保存next_cursor用于续读",
+            description: "读取持久化原生消息和结构化引用；不按会话或免打扰过滤。保存next_cursor用于续读",
             scopes: &["messages:read"],
             write: false,
             schema: object(
