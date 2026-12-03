@@ -4,6 +4,8 @@
 
 ## 本版更新
 
+- 实时群消息和补读记录提供可验证的微信作者 ID 与来源，未知时明确返回空。 / Live group messages and recovered records report the verified WeChat author ID and its source when available.
+
 - 私聊、群聊的入站引用统一提供回复正文、原消息会话和 ID，以及可核实的原作者与文字预览。 / Incoming private and group quotes now expose the reply, original conversation and message ID, and author or preview when available.
 - 归档回查按精确会话和消息 ID 定位；找不到原消息或副本冲突时返回明确错误。 / Exact archive lookup reports missing or conflicting originals.
 - 左键单击托盘图标直接打开主界面，右键保留菜单。 / Left-click the tray icon to open the main window; right-click for the menu.

@@ -4,7 +4,7 @@ use aes_gcm::{
     aead::{Aead, Payload},
 };
 use werc_domain::{AppError, AppResult, Principal, receive::*};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 fn corrupt() -> AppError {
     AppError::new("RECEIVE_CORRUPTED", "实时接收记录认证失败")
@@ -112,7 +112,7 @@ impl Application {
             }
             next.sequence = message.sequence;
             next.last_id = Some(id.clone());
-            let payload = ReceivedTextPayload {
+            let mut payload = ReceivedTextPayload {
                 schema_version: if batch.route.is_some() {
                     3
                 } else if message.message_type == 1 && message.text.len() <= 1023 {
@@ -127,6 +127,7 @@ impl Application {
                 route: batch.route.clone(),
                 observed_at: chrono::Utc::now().to_rfc3339(),
                 message: message.clone(),
+                group_author_id: None,
             };
             // Filehelper IDs/digests remain byte-for-byte compatible with schema1/2.
             // Compare any stored envelope separately so new filehelper route changes
@@ -139,6 +140,13 @@ impl Application {
                         "同一原生标识的会话信封不同；未确认消费",
                     ));
                 }
+            } else {
+                payload.group_author_id = self.received_group_author(
+                    account,
+                    &context.sender_id,
+                    batch.route.as_ref(),
+                    message,
+                );
             }
             let content_digest = if target != "filehelper" {
                 self.send_digest(
@@ -302,10 +310,15 @@ impl Application {
             .received_texts(account, after, limit)?
             .into_iter()
             .map(|(position, record)| {
-                let payload = self.decrypt_received_text(account, record)?;
+                let mut payload = self.decrypt_received_text(account, record)?;
+                let author = MessageAuthor::from_received(&payload);
+                if let Some(mut id) = payload.group_author_id.take() {
+                    id.zeroize();
+                }
                 let (card, quote) = werc_domain::message_card::display_received(&payload);
                 Ok(ReceivedTextRow {
                     position,
+                    author,
                     payload,
                     card,
                     quote,

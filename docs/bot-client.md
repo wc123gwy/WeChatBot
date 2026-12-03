@@ -68,6 +68,14 @@ members为1至8个不同的精确账号，不接受昵称或@所有人。客户�
 
 短轮询可使用 `/api/v1/messages/native?account_id=...&after=0`，用返回的 next_cursor 继续。平台事件流的 event_id 与消息流的 position **是两个不同游标**，分别保存。不能用原生 sequence 代替跨重连位置。
 
+实时 HTTP、SSE 和 MCP 的消息行，以及补读 HTTP / SSE 的每一行，都提供 `author`。脱敏示例：
+
+```json
+{"author":{"id":"wxid_example_member","source":"wechat_message_database"}}
+```
+
+实时群消息按当前账号、群会话及完整服务器消息 ID 匹配已登记的只读消息库，由该行的 `real_sender_id → Name2Id.user_name` 确认发言人。ID 是同账号下私聊对端所用的微信用户名，跨群保持一致。实时入站私聊对端的来源为 `wechat_private_conversation`；补读作者直接来自对应库记录，来源为 `wechat_message_database`。即时查询遇到库记录未写入、来源不可用、冲突或超时时返回 `{"id":null,"source":"unknown"}`；旧的实时群记录也可能为未知。补读可能随后独立读到有作者的原始记录，实时事件不会为此重复发出。不要使用 `payload.route.sender`、登录账号、昵称或正文猜测群成员。
+
 私聊和群聊的原生引用使用同一个可选字段 `quote`，见 SSE `message.received`、原生观测列表和 MCP `get_messages`。权限为 `messages:read` 加当前账号范围。普通消息没有该字段。示例为脱敏数据：
 
 ```json

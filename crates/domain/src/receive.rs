@@ -113,6 +113,8 @@ pub struct ReceivedTextPayload {
     pub route: Option<ReceivedRoute>,
     pub observed_at: String,
     pub message: ReceivedText,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_author_id: Option<String>,
 }
 
 /// A group envelope identifies the group, not the individual member author.
@@ -150,10 +152,75 @@ impl Drop for ReceivedRoute {
         self.conversation.zeroize();
     }
 }
+#[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageAuthorSource {
+    #[default]
+    Unknown,
+    WechatPrivateConversation,
+    WechatMessageDatabase,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MessageAuthor {
+    pub id: Option<String>,
+    pub source: MessageAuthorSource,
+}
+impl MessageAuthor {
+    pub fn from_database(sender: Option<&str>) -> Self {
+        sender
+            .filter(|id| author_username(id))
+            .map_or_else(Self::default, |id| Self {
+                id: Some(id.to_owned()),
+                source: MessageAuthorSource::WechatMessageDatabase,
+            })
+    }
+    pub fn from_received(payload: &ReceivedTextPayload) -> Self {
+        let Some(route) = payload.route.as_ref().filter(|route| {
+            route.valid_for(&payload.sender_id)
+                && route.conversation == payload.target_id
+                && route.receiver == payload.sender_id
+                && route.conversation != payload.sender_id
+        }) else {
+            return Self::default();
+        };
+        if crate::live::is_group_account(&route.conversation) {
+            Self::from_database(
+                payload
+                    .group_author_id
+                    .as_deref()
+                    .filter(|id| *id != payload.sender_id),
+            )
+        } else if author_username(&route.conversation)
+            && !matches!(
+                route.conversation.as_str(),
+                "weixin" | "fmessage" | "filehelper"
+            )
+        {
+            Self {
+                id: Some(route.conversation.clone()),
+                source: MessageAuthorSource::WechatPrivateConversation,
+            }
+        } else {
+            Self::default()
+        }
+    }
+}
+impl Drop for MessageAuthor {
+    fn drop(&mut self) {
+        self.id.zeroize();
+    }
+}
+pub fn author_username(id: &str) -> bool {
+    routed_identity(id) && !id.contains('@')
+}
+
 #[derive(Serialize)]
 pub struct ReceivedTextRow {
     /// Product-local page position, not a Weixin server sequence.
     pub position: i64,
+    pub author: MessageAuthor,
     pub payload: ReceivedTextPayload,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub card: Option<crate::message_card::DisplayContent>,

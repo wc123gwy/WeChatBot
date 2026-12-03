@@ -127,6 +127,9 @@ async fn recovered_http_requires_scope_and_uses_durable_page_cursor() {
             let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(body["next"], 1);
             assert_eq!(body["data"][0]["rows"].as_array().unwrap().len(), 60);
+            let row = &body["data"][0]["rows"][0];
+            assert_eq!(row["author"]["source"], "wechat_message_database");
+            assert_eq!(row["author"]["id"], row["message"]["sender_username"]);
             assert_eq!(body["status"]["historical_complete"], false);
         }
     }
@@ -377,4 +380,87 @@ async fn recovery_api_archives_verified_sources_resumes_and_exports_through_mcp(
         assert_eq!(output["result"]["isError"], false, "{output}");
         assert_eq!(output["result"]["structuredContent"]["status"], 200);
     }
+}
+
+#[test]
+fn incoming_group_author_matches_the_same_peer_across_groups_and_never_uses_the_body() {
+    use werc_domain::receive::{ReceivedRoute, ReceivedText};
+    let f = Fixture::new();
+    f.prepare().unwrap();
+    let login = f.reader.context.lock().unwrap().sender_id.clone();
+    let cases = [
+        (
+            "owned-a@chatroom",
+            "9007199254741242",
+            false,
+            Some("owned-sender-1"),
+            "wechat_message_database",
+        ),
+        (
+            "owned-b@chatroom",
+            "9007199254741239",
+            false,
+            Some("owned-sender-1"),
+            "wechat_message_database",
+        ),
+        (
+            "owned-sender-1",
+            "9007199254741242",
+            false,
+            Some("owned-sender-1"),
+            "wechat_private_conversation",
+        ),
+        (
+            "owned-a@chatroom",
+            "9007199254741999",
+            false,
+            None,
+            "unknown",
+        ),
+        (
+            "owned-a@chatroom",
+            "9007199254741241",
+            true,
+            None,
+            "unknown",
+        ),
+        ("owned-b@chatroom", "0", false, None, "unknown"),
+    ];
+    let mut after = 0;
+    for (index, (target, server_id, unmapped, author, source)) in cases.into_iter().enumerate() {
+        f.reader.legacy_sender.store(unmapped, Ordering::SeqCst);
+        *f.reader.quote_observation.lock().unwrap() = Some((
+            ReceivedRoute {
+                sender: target.into(),
+                receiver: login.clone(),
+                conversation: target.into(),
+            },
+            ReceivedText {
+                sequence: index as u64 + 1,
+                native_message_id: server_id.into(),
+                text: "forged-body-wxid:\nsynthetic observation".into(),
+                message_type: 1,
+                metadata: None,
+            },
+        ));
+        let progress = f.app.receive_once_local(&f.account).unwrap();
+        assert!(progress.stored && progress.acknowledged);
+        let rows = f.app.received_texts_local(&f.account, after, 1).unwrap();
+        assert_eq!(rows.len(), 1);
+        let json = serde_json::to_value(&rows[0]).unwrap();
+        assert_eq!(
+            json["author"],
+            serde_json::json!({"id":author,"source":source})
+        );
+        assert!(json["payload"].get("group_author_id").is_none());
+        after = rows[0].position;
+    }
+    f.reader.legacy_sender.store(true, Ordering::SeqCst);
+    f.app.step_backfill_local(&f.account).unwrap();
+    let recovered =
+        serde_json::to_value(f.app.backfill_page_local(&f.account, 0, 1).unwrap()).unwrap();
+    assert_eq!(
+        recovered["data"][0]["rows"][0]["author"],
+        serde_json::json!({"id":null,"source":"unknown"})
+    );
 }

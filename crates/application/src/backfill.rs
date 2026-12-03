@@ -74,6 +74,8 @@ pub struct BackfillRow {
     pub content_digest: String,
     pub username: String,
     pub message: LiveMessage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<werc_domain::receive::MessageAuthor>,
 }
 #[derive(Serialize, Deserialize)]
 pub struct BackfillBatch {
@@ -654,6 +656,7 @@ impl Application {
                         content_digest,
                         username: hit.username.clone(),
                         message: hit.message.clone(),
+                        author: None,
                     });
                 }
                 let ids = rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
@@ -743,6 +746,7 @@ impl Application {
             }
             // Raw XML may contain CDN credentials; public recovery feeds expose display data.
             for row in &mut batch.rows {
+                row.author = Some(werc_domain::receive::MessageAuthor::from_database(row.message.sender_username.as_deref()));
                 row.message.metadata.zeroize();
                 row.message.metadata = None;
             }

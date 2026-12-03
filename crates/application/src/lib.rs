@@ -55,6 +55,7 @@ pub mod ports;
 pub mod quote_send;
 pub mod receipt_sweep;
 mod receive;
+mod receive_author;
 mod received_emoticon;
 mod received_media;
 mod received_video;

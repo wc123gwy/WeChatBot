@@ -8932,6 +8932,22 @@
           }
         }
       },
+      "MessageAuthor": {
+        "type": "object",
+        "required": ["id", "source"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": ["string", "null"],
+            "description": "原生微信用户名，与同账号下私聊对端使用同一标识；身份无法验证时为 null。"
+          },
+          "source": {
+            "type": "string",
+            "enum": ["wechat_message_database", "wechat_private_conversation", "unknown"],
+            "description": "wechat_message_database：消息库 real_sender_id 经 Name2Id 解析。wechat_private_conversation：已认证的入站私聊对端。unknown：没有充分证据。"
+          }
+        }
+      },
       "NativeInboundQuote": {
         "type": "object",
         "required": [
@@ -9021,12 +9037,16 @@
               "type": "object",
               "required": [
                 "position",
+                "author",
                 "payload"
               ],
               "properties": {
                 "position": {
                   "type": "integer",
                   "minimum": 1
+                },
+                "author": {
+                  "$ref": "#/components/schemas/MessageAuthor"
                 },
                 "payload": {
                   "$ref": "#/components/schemas/NativeReceivedPayload"
@@ -10785,6 +10805,9 @@
                 "message": {
                   "type": "object",
                   "description": "来源消息；完整64位ID用字符串，metadata不输出。"
+                },
+                "author": {
+                  "$ref": "#/components/schemas/MessageAuthor"
                 }
               }
             }
