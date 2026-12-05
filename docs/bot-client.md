@@ -54,11 +54,11 @@ members为1至8个不同的精确账号，不接受昵称或@所有人。客户�
 {"account_id":"acct_example","message":{"username":"example_group@chatroom","position":4821,"server_id":"9007199254741999","text":"收到，谢谢。","idempotency_key":"quote-example-request-01"}}
 ```
 
-`account_id` 使用订阅时的账号，`username` 使用事件的 `payload.route.conversation`；私聊填对端 ID，群聊填群 ID。可省略 `server_id`；如提供，必须与 `payload.message.native_message_id` 完全相同，请保留字符串精度。`position` 和 `selection` 只能选择一个。
+`account_id` 使用 `payload.account_id`，`username` 使用 `payload.route.conversation`。位置方式支持已认证的私聊和群聊普通文字，以及群聊中的原生图片（3）、自定义表情（47）和引用卡片（49，`app_subtype:57`）。非文字来源必须提供 `server_id`，其值应完全等于观测行的 `payload.message.native_message_id`，保留完整十进制字符串。引用一张引用卡片时，这个 ID 指向卡片自身。卡片内部引用的消息另见 `quote.target.server_id`。`position` 和 `selection` 只能选择一个。
 
-位置方式只支持留有已认证路由和有效服务器 ID 的私聊、群聊普通文字来信。服务端按位置精确读取，再按会话与完整服务器 ID 重新定位原文并校验原文哈希。群聊的微信传输前缀会在校验正文前去除，无需客户端处理。位置、账号、目标不符或消息类型不支持时拒绝，来源无效返回 `QUOTE_SOURCE_INVALID`；没有原生引用能力时返回 `NATIVE_FEATURE_UNAVAILABLE`。进入后台后若原文查不到、无法唯一确认或身份变化，任务会失败，不会按正文搜索或改发普通文字。可通过 `/api/v1/capabilities` 检查 `messages.send_quote`。
+群聊来源必须在当前账号的本地微信消息库里唯一匹配。位置不存在或原消息不可用返回 `404 QUOTE_SOURCE_NOT_FOUND`。账号、会话或消息 ID 不符返回 `409 QUOTE_SOURCE_IDENTITY_MISMATCH`，多条匹配返回 `409 QUOTE_SOURCE_CONFLICT`，类型不支持返回 `422 QUOTE_SOURCE_TYPE_UNSUPPORTED`。令牌无账号访问权限返回 403。若当前账号的消息库尚无法核验，返回 `503 QUOTE_SOURCE_UNVERIFIED`。核验失败不会改发普通文字。已有任务的后台核验错误可从 `error_code` 读取。
 
-两种引用方式均需要 `messages:send`、`messages:read`、`operations:create`，`messages:execute` 决定是否自动排队。响应表示请求已进入发送流程；是否送达请以接收端为准。重试使用同一幂等键。
+两种引用方式均需要 `messages:send`、`messages:read`、`operations:create`，`messages:execute` 决定是否自动排队。`queued` 只表示入队。是否送达请以接收端为准。重试使用同一幂等键。
 
 ## 接收和续传
 
@@ -80,7 +80,7 @@ members为1至8个不同的精确账号，不接受昵称或@所有人。客户�
 
 ### 消息字段、精确回查和媒体
 
-- **会话内精确回查**：`GET /api/v1/messages/native/lookup?account_id=acct_example&conversation=example%40chatroom&server_id=18446744073709551615`。需 `messages:read`、账号权限和当前已认证的原生登录。成功返回 `data`（同原生观测行）；没有这条观测返回 `404 MESSAGE_NOT_IN_OBSERVATIONS`。ID 始终为字符串，数据库负数形式也可输入，不用正文猜测。MCP 用 `api_read` 转发。离线时可用下文的归档精确查询；实时接口不扫描归档和未观测历史。
+- **会话内精确回查**：`GET /api/v1/messages/native/lookup?account_id=acct_example&conversation=example%40chatroom&server_id=18446744073709551615`。需 `messages:read`、账号权限和当前已认证的原生登录。返回的 `data` 与原生观测同形，包含 `position`、`message_type`、可解析的 `app_subtype`、`payload.account_id`、`payload.route.conversation` 和消息自身的 `payload.message.native_message_id`。没有这条观测返回 `404 MESSAGE_NOT_IN_OBSERVATIONS`。ID 始终为字符串，输入也接受数据库负数形式。MCP 用 `api_read` 转发。
 - **群 `@`**：实时原生和补读行返回 `mentions`。例如 `{"member_ids":["wxid_example_member"],"all":false,"source":"wechat_message_database"}`。只使用匹配会话和完整消息 ID 的 `msgsource/atuserlist`，不会从文本、昵称或群信封推断。`unknown` 下的空数组和 `false` **不代表没有提及**。`notify@all` 作为 `all` 返回，不混进成员 ID。实时消息可能在 `receive.author_updated` 后补齐作者与 `mentions`；客户端按原位置重读。
 - **附件**：当能提取结构化字段时，原生与补读行返回 `file`，例如 `{"name":"example.pdf","size_bytes":1234,"extension":"pdf"}`。未知大小或扩展名为 `null`；字段不含密钥、下载地址或缓存路径，也不保证本体仍可下载。普通文件本体继续用 `POST/GET /api/v1/messages/native/{position}/file`。
 - **短视频**：原生观测的普通视频（43）和会话短视频（62）用 `POST /api/v1/messages/native/{position}/video?account_id=...` 获取并加密缓存，再用同路径 `GET` 读 MP4。只支持完整原生描述符；不含视频号、网页分享或仅有封面的消息。获取需要 `messages:read` + `media:write`，读缓存需要 `messages:read` + `media:read`。

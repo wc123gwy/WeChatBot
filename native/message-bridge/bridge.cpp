@@ -23,6 +23,7 @@ static WercPacket* transport_packet=nullptr;
 struct NativeCompletion;
 static void release_completion(NativeCompletion*);
 struct ReceiptSlot { char attempt[64], digest[65], target[128]; uint32_t evidence,kind,native_duration; uint64_t message_id, observed_text_id; NativeCompletion* observation=nullptr; uint32_t observation_stage=0; uint64_t observation_time=0;
+uint32_t quote_source_type=0;
 #ifdef WERC_EXACT_TEXT_IDENTITY
 uint32_t task_local=0,task_seconds=0;uint64_t task_client=0,task_millis=0,task_type=0;
 #endif

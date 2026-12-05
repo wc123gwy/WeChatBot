@@ -258,13 +258,34 @@ pub struct QuoteSource {
     pub server_id: String,
     pub text: String,
     pub sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<i64>,
+    #[serde(
+        default = "quote_text_type",
+        skip_serializing_if = "is_quote_text_type"
+    )]
+    pub native_type: u64,
+}
+pub const QUOTE_CARD_TYPE: u64 = (57 << 32) | 49;
+
+fn quote_text_type() -> u64 {
+    1
+}
+fn is_quote_text_type(value: &u64) -> bool {
+    *value == 1
 }
 impl QuoteSource {
     pub fn valid(&self) -> bool {
         self.server_id
             .parse::<u64>()
             .is_ok_and(|n| n > 0 && n.to_string() == self.server_id)
-            && valid_send_text(&self.text)
+            && match self.native_type {
+                1 => valid_send_text(&self.text),
+                3 | 47 | QUOTE_CARD_TYPE => {
+                    self.position.is_some_and(|p| p > 0) && self.text.is_empty()
+                }
+                _ => false,
+            }
             && self.sha256.len() == 64
             && self
                 .sha256

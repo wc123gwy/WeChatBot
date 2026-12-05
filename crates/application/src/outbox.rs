@@ -1008,6 +1008,15 @@ impl Application {
                     "批准后身份或提供方已变化，没有提交",
                 ));
             }
+            if let Some(source) = payload.quote.as_ref().filter(|source| source.position.is_some())
+            {
+                self.verify_group_quote_source(
+                    account,
+                    &current.target_id,
+                    source,
+                    &current.sender_id,
+                )?;
+            }
             let proof = self
                 .repository
                 .send_approval(account, id)?

@@ -39,23 +39,23 @@ impl Drop for QuoteTarget {
 
 pub fn display_received(
     payload: &ReceivedTextPayload,
-) -> (Option<DisplayContent>, Option<InboundQuote>) {
+) -> (Option<DisplayContent>, Option<InboundQuote>, Option<u32>) {
     let kind = payload.message.message_type;
     let Some(body) = payload.message.metadata.as_deref() else {
-        return (None, None);
+        return (None, None, None);
     };
     if kind != 49 {
-        return (display(kind, body), None);
+        return (display(kind, body), None, None);
     }
     let route = payload.route.as_ref().filter(|route| {
         route.valid_for(&payload.sender_id) && route.conversation == payload.target_id
     });
     let xml = received_xml(payload).unwrap_or(body);
     let Ok(root) = document(xml) else {
-        return (None, None);
+        return (None, None, None);
     };
     let Ok((app, subtype)) = app_node(&root) else {
-        return (None, None);
+        return (None, None, None);
     };
     let quote = (subtype == 57).then(|| project(app, route)).flatten();
     let card = match parse_app(app, subtype) {
@@ -71,7 +71,7 @@ pub fn display_received(
         }
         Err(_) => None,
     };
-    (card, quote)
+    (card, quote, Some(subtype))
 }
 
 fn nonempty(value: &str) -> Option<&str> {

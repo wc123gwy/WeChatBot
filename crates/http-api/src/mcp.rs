@@ -134,7 +134,7 @@ fn tools() -> Vec<Tool> {
     ]);
     items.push(Tool {
         name: "send_quote",
-        description: "原生引用普通文字：使用实时来信 position 或会话视图 selection 精确定位",
+        description: "原生引用回复。position 支持普通文字和群聊的图片、自定义表情、引用卡片。非文字来源需要自身的完整 server_id；selection 仍支持普通文字。",
         scopes: &[
             "messages:send",
             "messages:read",

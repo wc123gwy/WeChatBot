@@ -263,6 +263,9 @@ impl MessageMentions {
 pub struct ReceivedTextRow {
     /// Product-local page position, not a Weixin server sequence.
     pub position: i64,
+    pub message_type: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app_subtype: Option<u32>,
     pub author: MessageAuthor,
     pub mentions: MessageMentions,
     #[serde(skip_serializing_if = "Option::is_none")]

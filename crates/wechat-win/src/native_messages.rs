@@ -40,7 +40,7 @@ mod moment_action;
 mod moment_send;
 #[path = "native_quote.rs"]
 mod quote;
-pub const NATIVE_PROTOCOL_VERSION: u32 = 27;
+pub const NATIVE_PROTOCOL_VERSION: u32 = 28;
 enum DownloadMedia {
     Favorite(u32),
     Image,

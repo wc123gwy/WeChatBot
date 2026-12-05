@@ -105,7 +105,7 @@ fn client_quote_authenticates_source_queues_once_and_retries_after_view_clear() 
 }
 
 #[tokio::test]
-async fn native_position_quotes_exact_inbound_private_and_group_text() {
+async fn native_position_quotes_bind_the_exact_group_source_and_reject_ambiguity() {
     use axum::{
         body::Body,
         http::{Request, StatusCode},
@@ -119,6 +119,11 @@ async fn native_position_quotes_exact_inbound_private_and_group_text() {
     let private = "owned-friend";
     let group = "owned-group@chatroom";
     *f.reader.recipients.lock().unwrap() = vec![private.into(), group.into()];
+    f.reader
+        .auto_sources
+        .lock()
+        .unwrap()
+        .push(f.database.to_string_lossy().into_owned());
     let token = f
         .app
         .issue_token_local(
@@ -154,7 +159,35 @@ async fn native_position_quotes_exact_inbound_private_and_group_text() {
             (status, serde_json::from_slice::<Value>(&body).unwrap())
         }
     };
-    let observe = |sequence, server_id: &str, target: &str, outgoing, message_type| {
+    let quote_xml = "<msg><appmsg><type>57</type><title>owned card</title><refermsg><type>1</type><svrid>9007199254741999</svrid><fromusr>owned-group@chatroom</fromusr><chatusr>group-member</chatusr><content>exact group text</content></refermsg></appmsg></msg>";
+    let observe = |sequence: u64, server_id: &str, target: &str, outgoing: bool, message_type: u32| {
+        let metadata = match message_type {
+            1 => None,
+            49 => Some(quote_xml.into()),
+            _ => Some("<owned/>".into()),
+        };
+        if target == group && !outgoing && server_id != "0" {
+            let message_type = if message_type == 49 {
+                QUOTE_CARD_TYPE
+            } else {
+                u64::from(message_type)
+            };
+            f.reader
+                .quote_source_rows
+                .lock()
+                .unwrap()
+                .push(LiveMessage {
+                    local_id: sequence.to_string(),
+                    server_id: Some(server_id.into()),
+                    timestamp: 1_700_000_000,
+                    message_type: message_type.to_string(),
+                    text: (message_type == 1).then(|| "quoted-literal:\nexact group text".into()),
+                    metadata: metadata.clone(),
+                    sender_username: Some("group-member".into()),
+                    at_user_list: None,
+                    content_status: "text".into(),
+                });
+        }
         *f.reader.quote_observation.lock().unwrap() = Some((
             ReceivedRoute {
                 sender: if outgoing { "owned" } else { target }.into(),
@@ -172,7 +205,7 @@ async fn native_position_quotes_exact_inbound_private_and_group_text() {
                 } else {
                     "quoted-literal:\nexact private text".into()
                 },
-                metadata: (message_type != 1).then(|| "<owned/>".into()),
+                metadata,
             },
         ));
         f.app.receive_once_local(&f.account).unwrap();
@@ -189,6 +222,9 @@ async fn native_position_quotes_exact_inbound_private_and_group_text() {
     let zero_id = observe(4, "0", group, false, 1);
     let media = observe(5, "9007199254742001", group, false, 3);
     let outgoing = observe(6, "9007199254742002", group, true, 1);
+    let emoticon = observe(7, "9007199254742003", group, false, 47);
+    let quote_card = observe(8, "9007199254742004", group, false, 49);
+    let unsupported = observe(9, "9007199254742005", group, false, 43);
     let msg = |target: &str, position, key: &str| json!({"username":target,"position":position,"text":"owned reply","idempotency_key":key});
     let key = "owned-observed-quote-private";
     let (status, response) = request(&f.account, msg(private, private_pos, key)).await;
@@ -227,22 +263,45 @@ async fn native_position_quotes_exact_inbound_private_and_group_text() {
         let preview = f.app.send_preview_local(&f.account, id).unwrap();
         assert_eq!(preview.payload.quote.as_ref().unwrap().text, body);
     }
-    for (target, position) in [
-        (private, group_pos),
-        (group, zero_id),
-        (group, media),
-        (group, outgoing),
-        (group, outgoing + 1),
+    for (target, position, status, code) in [
+        (
+            private,
+            group_pos,
+            StatusCode::CONFLICT,
+            "QUOTE_SOURCE_IDENTITY_MISMATCH",
+        ),
+        (
+            group,
+            zero_id,
+            StatusCode::CONFLICT,
+            "QUOTE_SOURCE_IDENTITY_MISMATCH",
+        ),
+        (
+            group,
+            outgoing,
+            StatusCode::CONFLICT,
+            "QUOTE_SOURCE_IDENTITY_MISMATCH",
+        ),
+        (
+            group,
+            unsupported,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "QUOTE_SOURCE_TYPE_UNSUPPORTED",
+        ),
+        (
+            group,
+            unsupported + 1,
+            StatusCode::NOT_FOUND,
+            "QUOTE_SOURCE_NOT_FOUND",
+        ),
     ] {
-        let (_, invalid) = request(
+        let (actual_status, invalid) = request(
             &f.account,
             msg(target, position, "owned-observed-quote-invalid"),
         )
         .await;
-        assert_eq!(
-            invalid["error"]["code"], "QUOTE_SOURCE_INVALID",
-            "{invalid}"
-        );
+        assert_eq!(actual_status, status, "{invalid}");
+        assert_eq!(invalid["error"]["code"], code, "{invalid}");
     }
     group_request["selection"] = json!({"view_id":"unused","local_id":"unused"});
     let (_, both) = request(&f.account, group_request).await;
@@ -250,13 +309,24 @@ async fn native_position_quotes_exact_inbound_private_and_group_text() {
     let mut incorrect_id = msg(group, group_pos, "owned-observed-quote-invalid");
     incorrect_id["server_id"] = json!("9007199254741998");
     let (_, invalid) = request(&f.account, incorrect_id).await;
-    assert_eq!(invalid["error"]["code"], "QUOTE_SOURCE_INVALID");
+    assert_eq!(invalid["error"]["code"], "QUOTE_SOURCE_IDENTITY_MISMATCH");
     let (status, _) = request(
         "wrong-account",
         msg(group, group_pos, "owned-observed-quote-invalid"),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, response) = request(
+        &f.account,
+        msg(
+            "different@chatroom",
+            group_pos,
+            "owned-observed-quote-invalid",
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(response["error"]["code"], "QUOTE_SOURCE_IDENTITY_MISMATCH");
     assert_eq!(
         f.app
             .execute_send_local(&f.account, group_id)
@@ -264,10 +334,76 @@ async fn native_position_quotes_exact_inbound_private_and_group_text() {
             .state,
         SendState::Unknown
     );
+    let lookup = f
+        .app
+        .locate_received_message_local(&f.account, group, "9007199254742004")
+        .unwrap();
+    assert_eq!(lookup.position, quote_card);
+    assert_eq!(lookup.payload.account_id, f.account);
+    assert_eq!(lookup.payload.route.as_ref().unwrap().conversation, group);
+    assert_eq!(lookup.message_type, 49);
+    assert_eq!(lookup.app_subtype, Some(57));
+    assert_eq!(lookup.payload.message.native_message_id, "9007199254742004");
+    assert_eq!(
+        lookup.quote.as_ref().unwrap().target.server_id.as_deref(),
+        Some("9007199254741999")
+    );
+    for (position, server, native_type) in [
+        (media, "9007199254742001", 3),
+        (emoticon, "9007199254742003", 47),
+        (quote_card, "9007199254742004", QUOTE_CARD_TYPE),
+    ] {
+        let mut input = msg(group, position, &format!("owned-observed-quote-{position}"));
+        input["server_id"] = json!(server);
+        let (status, response) = request(&f.account, input).await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        assert_eq!(response["data"]["state"], "queued");
+        let id = response["data"]["metadata"]["id"].as_str().unwrap();
+        let preview = f.app.send_preview_local(&f.account, id).unwrap();
+        assert_eq!(
+            preview.payload.quote.as_ref().unwrap().native_type,
+            native_type
+        );
+        assert_eq!(
+            f.app.execute_send_local(&f.account, id).unwrap().state,
+            SendState::Unknown
+        );
+    }
+    let mut input = msg(group, media, "owned-observed-quote-duplicate");
+    input["server_id"] = json!("9007199254742001");
+    let first = request(&f.account, input.clone()).await.1;
+    let id = first["data"]["metadata"]["id"].as_str().unwrap();
+    {
+        let mut rows = f.reader.quote_source_rows.lock().unwrap();
+        let mut duplicate = rows
+            .iter()
+            .find(|r| r.server_id.as_deref() == Some("9007199254742001"))
+            .unwrap()
+            .clone();
+        duplicate.local_id = "55".into();
+        rows.push(duplicate);
+    }
+    let sends = f.repo.sends(&f.account).unwrap().len();
+    input["idempotency_key"] = json!("owned-observed-quote-new-duplicate");
+    let (status, response) = request(&f.account, input).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(response["error"]["code"], "QUOTE_SOURCE_CONFLICT");
+    assert_eq!(f.repo.sends(&f.account).unwrap().len(), sends);
+    assert_eq!(
+        f.app.execute_send_local(&f.account, id).err().unwrap().code,
+        "QUOTE_SOURCE_CONFLICT"
+    );
     assert_eq!(
         *f.reader.quote_source_ids.lock().unwrap(),
-        ["9007199254741997", "9007199254741999"]
+        [
+            "9007199254741997",
+            "9007199254741999",
+            "9007199254742001",
+            "9007199254742003",
+            "9007199254742004"
+        ]
     );
+    assert_eq!(f.reader.plain_send_calls.load(Ordering::SeqCst), 0);
     f.reader.context.lock().unwrap().sender_id = "different-login".into();
     let (_, invalid) = request(
         &f.account,
@@ -275,7 +411,7 @@ async fn native_position_quotes_exact_inbound_private_and_group_text() {
     )
     .await;
     assert_eq!(
-        invalid["error"]["code"], "QUOTE_SOURCE_INVALID",
+        invalid["error"]["code"], "QUOTE_SOURCE_IDENTITY_MISMATCH",
         "{invalid}"
     );
 }

@@ -43,6 +43,7 @@ impl NativeFileHelperProvider {
                 .map_err(|_| error("NATIVE_QUOTE_INVALID"))?,
         );
         packet.put32(1500, s.text.len() as u32);
+        packet.put32(1492, source.native_type as u32);
         let finish = packet.copy(if probe { 46 } else { 47 });
         channel.exchange(packet)?;
         for (i, bytes) in s.text.as_bytes().chunks(1024).enumerate() {
@@ -69,6 +70,8 @@ impl NativeFileHelperProvider {
             server_id: original_id.to_string(),
             text: original_text.into(),
             sha256: hex::encode(Sha256::digest(original_text.as_bytes())),
+            position: None,
+            native_type: 1,
         };
         let mut random = [0u8; 16];
         getrandom::fill(&mut random).map_err(|_| AppError::internal())?;
@@ -122,6 +125,8 @@ mod tests {
             server_id: "9007199254740993".into(),
             text: "owned source".into(),
             sha256: "0".repeat(64),
+            position: None,
+            native_type: 1,
         };
         let hash = "a".repeat(64);
         let deadline = SystemTime::now()

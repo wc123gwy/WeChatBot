@@ -1,10 +1,18 @@
     receipt_count=0;clear_receipts();quote_stage.reset();
     WercPacket qp{};qp.operation=uint32_t(WercOp::QuoteStage);qp.deadline=uint64_t(std::time(nullptr))+60;qp.dropped=3;
+    qp.receipt=1;
     strcpy_s(qp.target,"filehelper");strcpy_s(qp.attempt,"owned-quote");std::memset(qp.digest,'a',64);
     const char* abc_hash="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
     strcpy_s(qp.text,abc_hash);strcpy_s(qp.text+65,65,abc_hash);
     check(quote_dispatch(qp)==ERROR_INVALID_PARAMETER,"quote requires nonzero source ID");
     qp.message_id=123;check(quote_dispatch(qp)==0&&!live_tasks,"quote source stage does not schedule");
+    auto media_quote=qp;media_quote.receipt=3;
+    check(!quote_source_type_valid(media_quote),"private media source rejected");
+    strcpy_s(media_quote.target,"owned-room@chatroom");
+    for(auto kind:{3u,47u,49u}){media_quote.receipt=kind;check(quote_source_type_valid(media_quote),"group media source allowed");}
+    media_quote.receipt=43;check(!quote_source_type_valid(media_quote),"unsupported source type rejected");
+    media_quote.receipt=47;auto changed_type=media_quote;changed_type.receipt=49;
+    check(!quote_binding(media_quote,changed_type),"staged quote source type immutable");
     check(quote_dispatch(qp)==0,"identical quote stage accepted");
     auto qc=qp;qc.text[0]='c';check(quote_dispatch(qc)==ERROR_INVALID_DATA,"quote source hash immutable");
     qc=qp;qc.message_id++;check(quote_dispatch(qc)==ERROR_INVALID_DATA,"quote source ID immutable");
@@ -28,9 +36,10 @@
     owned_quote_source.data[0]='d';check(!quote_body_hash(&owned_quote_source,qp.text),"quote changed source bytes rejected");
     owned_quote_source.length=10001;check(!quote_body_hash(&owned_quote_source,qp.text),"quote source byte budget");
     receipt_count=1;strcpy_s(receipts[0].attempt,qp.attempt);strcpy_s(receipts[0].target,qp.target);strcpy_s(receipts[0].digest,qp.digest);
-    receipts[0].kind=17;receipts[0].message_id=123;receipts[0].evidence=17;
+    receipts[0].kind=17;receipts[0].message_id=123;receipts[0].evidence=17;receipts[0].quote_source_type=1;
     check(quote_dispatch(qc)==0&&qc.receipt==17&&!live_tasks,"quote repeated probe is receipt only");
     qc.dropped=3; // Receipt responses carry diagnostic stage in this field.
+    qc.receipt=1;
     qb=qc;qb.message_id++;check(quote_dispatch(qb)==ERROR_INVALID_DATA,"quote receipt original ID bound");
     qb=qc;qb.operation=uint32_t(WercOp::QuoteSend);check(quote_dispatch(qb)==ERROR_INVALID_DATA,"quote probe cannot become send");
     receipts[0].kind=18;receipts[0].evidence=2;

@@ -310,9 +310,11 @@ impl Application {
         let file = werc_domain::message_card::received_xml(&payload).and_then(|xml| {
             werc_domain::message_card::display_file(payload.message.message_type, xml)
         });
-        let (card, quote) = werc_domain::message_card::display_received(&payload);
+        let (card, quote, app_subtype) = werc_domain::message_card::display_received(&payload);
         Ok(ReceivedTextRow {
             position,
+            message_type: payload.message.message_type,
+            app_subtype,
             author,
             mentions,
             file,

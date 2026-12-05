@@ -55,9 +55,10 @@ static SharedMessage* __fastcall mention_factory(SharedMessage* output) {
     _InterlockedIncrement(&active_callbacks);SharedMessage* result=nullptr;
     __try {
         const auto scope=factory_tls==TLS_OUT_OF_INDEXES?nullptr:static_cast<MentionScope*>(TlsGetValue(factory_tls));
-        if(scope&&scope->quote&&reinterpret_cast<uintptr_t>(_ReturnAddress())==core_address(core_base,0x54b0425)) {
+        if(scope&&scope->quote) {
             auto& quote=*scope->quote;
-            if(!output||!quote.prepared.object||!quote.prepared.control||quote.applied)
+            if(reinterpret_cast<uintptr_t>(_ReturnAddress())!=core_address(core_base,0x54b0425)||
+               !output||!quote.prepared.object||!quote.prepared.control||quote.applied)
                 RaiseException(ERROR_INVALID_DATA,0,0,nullptr);
             *output=quote.prepared;quote.prepared={};result=output;
         } else {

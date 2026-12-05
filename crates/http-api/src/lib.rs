@@ -77,6 +77,8 @@ impl IntoResponse for ApiError {
             | "APPROVAL_EXPIRED"
             | "APPROVAL_MISMATCH"
             | "CURRENT_CONNECTION_REQUIRED"
+            | "QUOTE_SOURCE_CONFLICT"
+            | "QUOTE_SOURCE_IDENTITY_MISMATCH"
             | "NATIVE_BRIDGE_RESTART_REQUIRED" => StatusCode::CONFLICT,
             "NOT_FOUND" | "OUTBOX_NOT_FOUND" | "RECEIVED_MEDIA_NOT_FOUND" => StatusCode::NOT_FOUND,
             "FORBIDDEN" | "ORIGIN_REJECTED" => StatusCode::FORBIDDEN,
@@ -85,6 +87,7 @@ impl IntoResponse for ApiError {
             | "NATIVE_DISCONNECTED"
             | "NATIVE_NOT_CONNECTED"
             | "NATIVE_COMPONENT_UNAVAILABLE" => StatusCode::SERVICE_UNAVAILABLE,
+            "QUOTE_SOURCE_UNVERIFIED" => StatusCode::SERVICE_UNAVAILABLE,
             "WECHAT_SETTINGS_UNAVAILABLE"
             | "NATIVE_FEATURE_UNAVAILABLE"
             | "NATIVE_ADAPTER_PENDING"
@@ -102,6 +105,7 @@ impl IntoResponse for ApiError {
             | "OPERATION_NOT_FOUND"
             | "SOURCE_NOT_FOUND"
             | "MESSAGE_NOT_IN_CAPTURE"
+            | "QUOTE_SOURCE_NOT_FOUND"
             | "MESSAGE_NOT_IN_OBSERVATIONS" => StatusCode::NOT_FOUND,
             "EMOTICON_LAYOUT_UNSUPPORTED"
             | "RECEIVED_EMOTICON_INVALID"
@@ -132,7 +136,7 @@ impl IntoResponse for ApiError {
             | "FORWARD_FILE_CACHE_UNAVAILABLE"
             | "MESSAGE_NOT_FOUND" => StatusCode::NOT_FOUND,
             "BUSY" | "RECEIVED_MEDIA_BUSY" | "NATIVE_TARGET_LIMIT" => StatusCode::TOO_MANY_REQUESTS,
-            "RECEIVED_MEDIA_INVALID" => StatusCode::UNPROCESSABLE_ENTITY,
+            "RECEIVED_MEDIA_INVALID" | "QUOTE_SOURCE_TYPE_UNSUPPORTED" => StatusCode::UNPROCESSABLE_ENTITY,
             "RECOVERY_SOURCES_PENDING" => StatusCode::CONFLICT,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };

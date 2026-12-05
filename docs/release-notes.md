@@ -4,6 +4,7 @@
 
 ## 本版更新 / What's new
 
+- 群聊可按原生观测位置引用图片、自定义表情与引用卡片，发送前核对完整消息 ID。 / Reply to group images, custom stickers, and quoted messages by observation position and exact message ID.
 - 原生消息可按完整服务器 ID 精确回查；群消息增加可信 `@` 成员及来源，文件增加名称、大小和扩展名。 / Look up native observations by exact server ID, with verified group mentions and structured attachment fields.
 - 支持会话短视频和合并转发内的图片、视频、附件读取。 / Read short chat videos and supported images, videos, and attachments in nested forwarded records.
 - 群作者和 `@` 后台补齐，不阻塞收信、不重复投递；回执查询不再阻塞后续发送。 / Group metadata enriches in the background; receipt lookups no longer block later sends.

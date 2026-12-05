@@ -69,6 +69,8 @@ struct Reader {
     recipients: Mutex<Vec<String>>,
     quote_calls: AtomicUsize,
     quote_source_ids: Mutex<Vec<String>>,
+    quote_source_rows: Mutex<Vec<LiveMessage>>,
+    plain_send_calls: AtomicUsize,
     quote_submit_pause: Mutex<Option<QuoteSubmitPause>>,
     quote_observation: Mutex<
         Option<(
@@ -360,6 +362,7 @@ impl CapabilityProvider for Reader {
         let expected_body = match s.source.server_id.as_str() {
             "9007199254741997" => "quoted-literal:\nexact private text".to_owned(),
             "9007199254741999" => "quoted-literal:\nexact group text".to_owned(),
+            "9007199254742001" | "9007199254742003" | "9007199254742004" => String::new(),
             _ => format!("owned-message-for-{}", s.submission.context.target_id),
         };
         assert_eq!(s.source.text, expected_body);
@@ -381,6 +384,11 @@ impl CapabilityProvider for Reader {
             evidence: SendEvidence::NativeQueued,
             provider_reference: Some("owned-quote-callback".into()),
         })
+    }
+
+    fn submit_text(&self, _: TextSubmission<'_>) -> AppResult<SendReceipt> {
+        self.plain_send_calls.fetch_add(1, Ordering::SeqCst);
+        Err(AppError::new("CAPABILITY_NOT_IMPLEMENTED", "owned"))
     }
 
     fn read_live_group_members(
@@ -1164,6 +1172,18 @@ impl CapabilityProvider for Reader {
         cancel: &AtomicBool,
     ) -> AppResult<LiveWindow> {
         assert!(selection.valid());
+        if selection.username == "owned-group@chatroom"
+            && let Some(query) = selection.query.as_ref().filter(|q| q.server_id.is_some())
+        {
+            return Ok(LiveWindow {
+                schema_version: 2,
+                rows: self.quote_source_rows.lock().unwrap().iter().filter(|row| query.matches(row)).cloned().collect(),
+                has_older: false,
+                read_only: true,
+                readonly_shm: true,
+                read_mode: "wal_readonly".into(),
+            });
+        }
         if *self.body.lock().unwrap() == "owned-conversation-missing-second"
             && std::path::Path::new(database).file_name().unwrap() == "message_1.db"
         {
@@ -2242,6 +2262,8 @@ impl Fixture {
             recipients: Mutex::new(Vec::new()),
             quote_calls: AtomicUsize::new(0),
             quote_source_ids: Mutex::new(Vec::new()),
+            quote_source_rows: Mutex::new(Vec::new()),
+            plain_send_calls: AtomicUsize::new(0),
             quote_submit_pause: Mutex::new(None),
             quote_observation: Mutex::new(None),
             compressed_text: AtomicBool::new(false),

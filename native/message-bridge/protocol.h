@@ -1,6 +1,8 @@
 #pragma once
 #include <cstdint>
-inline constexpr uint32_t WercProtocolVersion = 27;
+inline constexpr uint32_t WercProtocolVersion = 28;
+// ABI28: QuoteStage/Chunk/Probe/Send requests carry the checked source base
+// type in receipt (1, 3, 47, or 49 for subtype 57). On completion it is evidence.
 // ABI24: MomentInteract action3 cancels own like; action4 deletes own post.
 // All are exact post IDs. Native author verification precedes own-post deletion.
 // Action5 replies to a genuine comment from fresh native detail: present=id32,

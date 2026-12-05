@@ -44,7 +44,7 @@
         ],
         "responses": {
           "200": {
-            "description": "同一原生观测行，包括 position、author、mentions 及可用的 file 等字段。",
+            "description": "同一原生观测行，含 position、message_type、可解析的 app_subtype、payload.account_id、payload.route.conversation 和消息自身的 payload.message.native_message_id。引用卡片的 quote.target.server_id 独立保留。",
             "content": {
               "application/json": {
                 "schema": {
@@ -4218,7 +4218,7 @@
       "post": {
         "operationId": "sendQuote",
         "summary": "原生引用回复",
-        "description": "原生引用私聊或群聊的普通文字。按实时观测 position 或会话视图 selection 定位；核对账号、会话和原消息身份。需要 messages:send、messages:read、operations:create；具有 messages:execute 时自动排队。响应返回任务，不能证明对方已收到。",
+        "description": "position 支持原生观测的普通文字和群聊中的原生图片（3）、自定义表情（47）、引用卡片（49/57）。selection 支持普通文字。核对账号、会话及消息自身 ID，群聊需唯一匹配。需要 messages:send、messages:read、operations:create；具有 messages:execute 时自动排队。queued 仅表示入队。",
         "security": [
           {
             "bearerAuth": []
@@ -4250,7 +4250,7 @@
                       },
                       "server_id": {
                         "type": "string",
-                        "description": "原消息完整服务器 ID，使用字符串。selection 模式必填，position 模式可选作额外核对。"
+                        "description": "来源消息自身的完整服务器 ID 字符串。selection 及 position 的非文字来源必填。引用卡片填卡片自身的 native_message_id。"
                       },
                       "selection": {
                         "type": "object",
@@ -4346,8 +4346,17 @@
           "403": {
             "description": "账号或能力未授权"
           },
+          "404": {
+            "description": "QUOTE_SOURCE_NOT_FOUND：观测位置或原消息不存在"
+          },
           "409": {
-            "description": "身份/消息来源变化或幂等冲突"
+            "description": "QUOTE_SOURCE_IDENTITY_MISMATCH：账号、会话或消息 ID 不符；QUOTE_SOURCE_CONFLICT：多条匹配；也可能是连接变化或幂等冲突"
+          },
+          "422": {
+            "description": "QUOTE_SOURCE_TYPE_UNSUPPORTED：来源消息类型不支持"
+          },
+          "503": {
+            "description": "QUOTE_SOURCE_UNVERIFIED：当前账号的消息来源尚无法核验，或原生通道未连接"
           }
         }
       }
@@ -9152,6 +9161,7 @@
               "type": "object",
               "required": [
                 "position",
+                "message_type",
                 "author",
                 "mentions",
                 "payload"
@@ -9160,6 +9170,15 @@
                 "position": {
                   "type": "integer",
                   "minimum": 1
+                },
+                "message_type": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "app_subtype": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "当前消息是可解析的原生应用卡片时返回其子类型"
                 },
                 "author": {
                   "$ref": "#/components/schemas/MessageAuthor"
