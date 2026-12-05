@@ -1239,10 +1239,11 @@ impl Application {
         }
     }
     pub fn reconcile_send_local(&self, account: &str, id: &str) -> AppResult<SendStatus> {
+        let _work = self.begin_background_work()?;
         let _guard = self
-            .send_guard
+            .receipt_guard
             .try_lock()
-            .map_err(|_| AppError::new("BUSY", "当前发送正在提交或回查"))?;
+            .map_err(|_| AppError::new("BUSY", "已有回执查询正在执行"))?;
         let status = self.repository.send_status(account, id)?;
         if !matches!(status.state, SendState::Unknown | SendState::ServerAccepted) {
             return Err(AppError::new("INVALID_TRANSITION", "此任务不需要回查"));
@@ -1271,29 +1272,43 @@ impl Application {
         }) {
             return Err(corrupt());
         }
-        if let Some(receipt) = self.reconcile_exact_receipt(&status, &payload)? {
-            // A later local deletion cannot downgrade a previously verified server acceptance.
-            if status.state == SendState::ServerAccepted
-                || (previous.as_ref() == Some(&receipt)
-                    && status.evidence == Some(receipt.evidence))
-            {
-                return Ok(status);
+        let exact_error = match self.reconcile_exact_receipt(&status, &payload) {
+            Ok(Some(receipt)) => {
+                // A verified miss remains unknown; deletion cannot downgrade acceptance.
+                if status.state == SendState::ServerAccepted
+                    || (previous.as_ref() == Some(&receipt)
+                        && status.evidence == Some(receipt.evidence))
+                {
+                    return Ok(status);
+                }
+                return self.save_send_receipt(&status, receipt);
             }
-            return self.save_send_receipt(&status, receipt);
-        }
-        let (current, revision) =
-            self.checked_context(account, &payload.context.target_id, Some(&payload.context))?;
-        if metadata != status.metadata
-            || current != payload.context
-            || revision != metadata.connection_revision
-        {
-            return Err(AppError::new(
-                "CONNECTION_CHANGED",
-                "旧提交不能交给新身份回查或重发",
-            ));
-        }
-        if let Some(previous) = &previous {
-            self.remember_exact_receipt(&status, &payload, previous)?;
+            Ok(None) => None,
+            Err(error) => Some(error),
+        };
+        // The archive read never takes the send lock. A failed archive path
+        // cannot suppress an independently verified same-attempt native receipt.
+        let proof_error = previous.as_ref().and_then(|previous| {
+            self.remember_exact_receipt(&status, &payload, previous)
+                .err()
+        });
+        let native = self
+            .send_guard
+            .try_lock()
+            .map_err(|_| AppError::new("BUSY", "当前发送正在提交"))?;
+        let original_context =
+            self.checked_context(account, &payload.context.target_id, Some(&payload.context));
+        match original_context {
+            Ok((current, revision))
+                if current == payload.context && revision == metadata.connection_revision =>
+            {
+                ()
+            }
+            other => {
+                return Err(exact_error.or_else(|| other.err()).unwrap_or_else(|| {
+                    AppError::new("CONNECTION_CHANGED", "旧提交不能交给新身份回查或重发")
+                }));
+            }
         }
         let receipt = catch_unwind(AssertUnwindSafe(|| {
             let query = TextReceiptQuery {
@@ -1328,26 +1343,39 @@ impl Application {
             }
         }))
         .map_err(|_| AppError::new("PROVIDER_QUERY_FAILED", "回查异常；原结果保留，没有重发"))??;
-        let saved =
-            if previous.as_ref() == Some(&receipt) && status.evidence == Some(receipt.evidence) {
-                status
-            } else {
-                self.save_send_receipt(
-                    &status,
-                    SendReceipt {
-                        outbox_id: receipt.outbox_id.clone(),
-                        attempt_id: receipt.attempt_id.clone(),
-                        context_digest: receipt.context_digest.clone(),
-                        evidence: receipt.evidence,
-                        provider_reference: receipt.provider_reference.clone(),
-                    },
-                )?
-            };
+        drop(native);
+        if receipt.outbox_id != id
+            || Some(receipt.attempt_id.as_str()) != status.attempt_id.as_deref()
+            || receipt.context_digest != metadata.context_digest
+        {
+            return Err(AppError::new("RECEIPT_MISMATCH", "原生回执不属于本次提交"));
+        }
+        if receipt.evidence == SendEvidence::RecipientConfirmed
+            || (receipt.evidence == SendEvidence::ServerAccepted
+                && status.state == SendState::Unknown)
+        {
+            return self.save_send_receipt(&status, receipt);
+        }
+        let saved = if status.state == SendState::ServerAccepted
+            || previous.as_ref() == Some(&receipt)
+            || (receipt.evidence == SendEvidence::Unknown
+                && status.evidence.is_some_and(|e| e != SendEvidence::Unknown))
+        {
+            status
+        } else {
+            self.save_send_receipt(&status, receipt.clone())?
+        };
+        if saved.state != SendState::Unknown {
+            return Ok(saved);
+        }
+        if let Some(error) = exact_error.or(proof_error) {
+            return Err(error);
+        }
         self.remember_exact_receipt(&saved, &payload, &receipt)?;
-        if let Some(exact) = self.reconcile_exact_receipt(&saved, &payload)? {
-            if exact.evidence == SendEvidence::ServerAccepted {
-                return self.save_send_receipt(&saved, exact);
-            }
+        if let Some(exact) = self.reconcile_exact_receipt(&saved, &payload)?
+            && exact.evidence == SendEvidence::ServerAccepted
+        {
+            return self.save_send_receipt(&saved, exact);
         }
         Ok(saved)
     }

@@ -94,6 +94,7 @@ pub struct ProtectedReceivedVoice {
 }
 pub struct ReceiveCommit<'a> {
     pub voice: Option<&'a ProtectedReceivedVoice>,
+    pub resolve_author: bool,
     pub account_id: &'a str,
     pub connection_revision: i64,
     pub expected: Option<&'a ReceiveCursor>,
@@ -115,6 +116,8 @@ pub struct ReceivedTextPayload {
     pub message: ReceivedText,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_author_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_at_user_list: Option<Vec<String>>,
 }
 
 /// A group envelope identifies the group, not the individual member author.
@@ -216,11 +219,54 @@ pub fn author_username(id: &str) -> bool {
     routed_identity(id) && !id.contains('@')
 }
 
+#[derive(Serialize, Deserialize)]
+pub struct MessageMentions {
+    pub member_ids: Vec<String>,
+    pub all: bool,
+    pub source: MentionSource,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MentionSource {
+    WechatMessageDatabase,
+    Unknown,
+}
+impl MessageMentions {
+    pub fn from_database(users: Option<&[String]>) -> Self {
+        let users = users.filter(|ids| {
+            ids.len() <= 256
+                && ids
+                    .iter()
+                    .all(|id| id == "notify@all" || author_username(id))
+        });
+        let Some(users) = users else {
+            return Self {
+                member_ids: Vec::new(),
+                all: false,
+                source: MentionSource::Unknown,
+            };
+        };
+        let mut seen = std::collections::HashSet::new();
+        Self {
+            member_ids: users
+                .iter()
+                .filter(|id| *id != "notify@all" && seen.insert(id.as_str()))
+                .cloned()
+                .collect(),
+            all: users.iter().any(|id| id == "notify@all"),
+            source: MentionSource::WechatMessageDatabase,
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub struct ReceivedTextRow {
     /// Product-local page position, not a Weixin server sequence.
     pub position: i64,
     pub author: MessageAuthor,
+    pub mentions: MessageMentions,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<crate::message_card::FileDisplay>,
     pub payload: ReceivedTextPayload,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub card: Option<crate::message_card::DisplayContent>,

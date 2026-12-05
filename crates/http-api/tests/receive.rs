@@ -1081,6 +1081,7 @@ fn stale_connection_revision_and_cursor_fail_compare_and_swap() {
     assert_eq!(
         f.repo
             .commit_receive(&ReceiveCommit {
+                resolve_author: false,
                 voice: None,
                 account_id: &f.account,
                 connection_revision: -1,
@@ -1103,6 +1104,7 @@ fn stale_connection_revision_and_cursor_fail_compare_and_swap() {
     assert!(
         f.repo
             .commit_receive(&ReceiveCommit {
+                resolve_author: false,
                 voice: None,
                 account_id: &f.account,
                 connection_revision: revision,
@@ -2760,4 +2762,133 @@ fn routed_video_keeps_login_binding_and_existing_media_transactions() {
         asset.sha256
     );
     assert_eq!(f.rows()[0].payload.target_id, "owned-group@chatroom");
+}
+
+#[tokio::test]
+async fn exact_observation_lookup_scopes_account_conversation_and_full_id() {
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use tower::ServiceExt;
+    let f = Fixture::new();
+    let login = f.provider.context.lock().unwrap().sender_id.clone();
+    *f.provider.route.lock().unwrap() = Some(ReceivedRoute {
+        sender: "owned@chatroom".into(),
+        receiver: login,
+        conversation: "owned@chatroom".into(),
+    });
+    *f.provider.pending.lock().unwrap() = Some(ReceivedText { sequence: 1, native_message_id: "18446744073709551615".into(), text:String::new(), message_type:49, metadata:Some("owned-peer:\n<msg><appmsg><type>6</type><title>Owned.PDF</title><appattach><totallen>17</totallen><aeskey>not-a-display-field</aeskey></appattach></appmsg></msg>".into()) });
+    f.step().unwrap();
+    let position = f.rows()[0].position;
+    let token = f
+        .app
+        .issue_token_local(
+            "owned-lookup-test",
+            vec![f.account.clone()],
+            vec!["messages:read".into()],
+            1,
+        )
+        .unwrap();
+    f.app.enable_api(true);
+    let app = Arc::new(f.app);
+    let router = werc_http_api::router(app);
+    for (account, conversation, id, status) in [
+        (
+            f.account.as_str(),
+            "owned%40chatroom",
+            "18446744073709551615",
+            200,
+        ),
+        (f.account.as_str(), "owned%40chatroom", "-1", 200),
+        (
+            f.account.as_str(),
+            "other%40chatroom",
+            "18446744073709551615",
+            404,
+        ),
+        (
+            f.account.as_str(),
+            "owned%40chatroom",
+            "18446744073709551614",
+            404,
+        ),
+        (f.account.as_str(), "owned%40chatroom", "0", 400),
+        (
+            "not-allowed",
+            "owned%40chatroom",
+            "18446744073709551615",
+            403,
+        ),
+    ] {
+        let response = router.clone().oneshot(Request::builder().uri(format!("/api/v1/messages/native/lookup?account_id={account}&conversation={conversation}&server_id={id}")).header("Authorization",format!("Bearer {}",token.secret)).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status().as_u16(), status);
+        let json: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1 << 20).await.unwrap())
+                .unwrap();
+        if status == 200 {
+            assert_eq!(json["data"]["position"], position);
+            assert_eq!(
+                json["data"]["payload"]["message"]["native_message_id"],
+                "18446744073709551615"
+            );
+            assert_eq!(
+                json["data"]["file"],
+                serde_json::json!({"name":"Owned.PDF","size_bytes":17,"extension":"pdf"})
+            );
+            assert_eq!(json["data"]["mentions"]["source"], "unknown");
+        }
+    }
+    let mcp = serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"api_read","arguments":{"method":"GET","path":format!("/api/v1/messages/native/lookup?account_id={}&conversation=owned%40chatroom&server_id=-1",f.account)}}});
+    let response = router
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/mcp/read")
+                .header("Authorization", format!("Bearer {}", token.secret))
+                .header("Content-Type", "application/json")
+                .body(Body::from(mcp.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    let json: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 1 << 20).await.unwrap()).unwrap();
+    assert_eq!(json["result"]["structuredContent"]["status"], 200);
+    assert_eq!(
+        json["result"]["structuredContent"]["body"]["data"]["position"],
+        position
+    );
+}
+
+#[test]
+fn authenticated_group_short_video_uses_existing_video_download_and_read() {
+    let f = Fixture::new();
+    let login = f.provider.context.lock().unwrap().sender_id.clone();
+    *f.provider.route.lock().unwrap() = Some(ReceivedRoute {
+        sender: "owned@chatroom".into(),
+        receiver: login,
+        conversation: "owned@chatroom".into(),
+    });
+    *f.provider.pending.lock().unwrap() = Some(ReceivedText {
+        sequence: 1,
+        native_message_id: "6000000000062".into(),
+        text: String::new(),
+        message_type: 62,
+        metadata: Some(format!(
+            "owned-peer:\n<msg><videomsg aeskey=\"{}\" cdnvideourl=\"aabb\" length=\"100\"/></msg>",
+            "ab".repeat(16)
+        )),
+    });
+    f.step().unwrap();
+    let position = f.rows()[0].position;
+    f.app.receive_video_local(&f.account, position).unwrap();
+    assert_eq!(
+        f.app
+            .received_video_content_local(&f.account, position)
+            .unwrap()
+            .as_slice(),
+        include_bytes!("../../../tests/fixtures/owned-video.mp4")
+    );
 }

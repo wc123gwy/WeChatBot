@@ -101,7 +101,8 @@ impl IntoResponse for ApiError {
             | "ASSET_NOT_FOUND"
             | "OPERATION_NOT_FOUND"
             | "SOURCE_NOT_FOUND"
-            | "MESSAGE_NOT_IN_CAPTURE" => StatusCode::NOT_FOUND,
+            | "MESSAGE_NOT_IN_CAPTURE"
+            | "MESSAGE_NOT_IN_OBSERVATIONS" => StatusCode::NOT_FOUND,
             "EMOTICON_LAYOUT_UNSUPPORTED"
             | "RECEIVED_EMOTICON_INVALID"
             | "FORWARD_MEDIA_INVALID"
@@ -212,6 +213,7 @@ fn api_routes(state: ApiState) -> Router<ApiState> {
         .route("/events/stream", get(event_stream))
         .route("/messages", get(messages))
         .route("/messages/native", get(receive::list))
+        .route("/messages/native/lookup", get(receive::lookup))
         .route("/messages/native/stream", get(bot::message_stream))
         .route("/recipients/prepare", post(bot::prepare_recipient))
         .route("/outbox/{outbox_id}/submit", post(bot::submit))

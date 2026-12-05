@@ -74,7 +74,17 @@ members为1至8个不同的精确账号，不接受昵称或@所有人。客户�
 {"author":{"id":"wxid_example_member","source":"wechat_message_database"}}
 ```
 
-实时群消息按当前账号、群会话及完整服务器消息 ID 匹配已登记的只读消息库，由该行的 `real_sender_id → Name2Id.user_name` 确认发言人。ID 是同账号下私聊对端所用的微信用户名，跨群保持一致。实时入站私聊对端的来源为 `wechat_private_conversation`；补读作者直接来自对应库记录，来源为 `wechat_message_database`。即时查询遇到库记录未写入、来源不可用、冲突或超时时返回 `{"id":null,"source":"unknown"}`；旧的实时群记录也可能为未知。补读可能随后独立读到有作者的原始记录，实时事件不会为此重复发出。不要使用 `payload.route.sender`、登录账号、昵称或正文猜测群成员。
+实时群消息按当前账号、群会话及完整服务器消息 ID 匹配已登记的只读消息库，由该行的 `real_sender_id → Name2Id.user_name` 确认发言人。ID 是同账号下私聊对端所用的微信用户名，跨群保持一致。实时入站私聊对端的来源为 `wechat_private_conversation`；补读作者直接来自对应库记录，来源为 `wechat_message_database`。群消息先保存并发出 `message.received`，初次读取可能是 `{"id":null,"source":"unknown"}`。后台对该位置有限次重试；确认后更新同一条记录，不重复投递 `message.received`。已保存且未排队的旧记录不会自动重新核验。不要使用 `payload.route.sender`、登录账号、昵称或正文猜测群成员。
+
+需要接收作者更新的客户端可订阅 `GET /api/v1/events/stream` 或轮询 `GET /api/v1/events`（`events:read` 和该账号权限）。`receive.author_updated` 的 `payload.position` 是被更新的消息位置，不是平台事件游标，也不含作者 ID；再用 `GET /api/v1/messages/native?account_id=...&after=<position-1>&limit=1`（`messages:read`）回读，并核对返回的 `position`。MCP 的 `get_messages` 从同一已更新记录读取。
+
+### 消息字段、精确回查和媒体
+
+- **会话内精确回查**：`GET /api/v1/messages/native/lookup?account_id=acct_example&conversation=example%40chatroom&server_id=18446744073709551615`。需 `messages:read`、账号权限和当前已认证的原生登录。成功返回 `data`（同原生观测行）；没有这条观测返回 `404 MESSAGE_NOT_IN_OBSERVATIONS`。ID 始终为字符串，数据库负数形式也可输入，不用正文猜测。MCP 用 `api_read` 转发。离线时可用下文的归档精确查询；实时接口不扫描归档和未观测历史。
+- **群 `@`**：实时原生和补读行返回 `mentions`。例如 `{"member_ids":["wxid_example_member"],"all":false,"source":"wechat_message_database"}`。只使用匹配会话和完整消息 ID 的 `msgsource/atuserlist`，不会从文本、昵称或群信封推断。`unknown` 下的空数组和 `false` **不代表没有提及**。`notify@all` 作为 `all` 返回，不混进成员 ID。实时消息可能在 `receive.author_updated` 后补齐作者与 `mentions`；客户端按原位置重读。
+- **附件**：当能提取结构化字段时，原生与补读行返回 `file`，例如 `{"name":"example.pdf","size_bytes":1234,"extension":"pdf"}`。未知大小或扩展名为 `null`；字段不含密钥、下载地址或缓存路径，也不保证本体仍可下载。普通文件本体继续用 `POST/GET /api/v1/messages/native/{position}/file`。
+- **短视频**：原生观测的普通视频（43）和会话短视频（62）用 `POST /api/v1/messages/native/{position}/video?account_id=...` 获取并加密缓存，再用同路径 `GET` 读 MP4。只支持完整原生描述符；不含视频号、网页分享或仅有封面的消息。获取需要 `messages:read` + `media:write`，读缓存需要 `messages:read` + `media:read`。
+- **合并转发**：在已认证的会话窗口选中外层消息，`POST /api/v1/messages/live/conversation/media` 传 `account_id`、`selection:{view_id,local_id,source}`、`forward_path:[1,0]`、`request_id`。`forward_path` 从 0 开始，逐层对应卡片 `entries`；合并窗口须带原 `source`。支持具备完整描述符的图片（2）、视频（4）、附件（8，仅读同账号微信本地缓存）。用返回的 `reference` 调 `POST /api/v1/messages/live/conversation/media/content` 读字节。保存需要 `messages:read` + `media:write`，读字节需要 `messages:read` + `media:read`；MCP 分别由 `api_call` 和 `api_read` 转发。不要把预览或缩略图当原媒体。
 
 私聊和群聊的原生引用使用同一个可选字段 `quote`，见 SSE `message.received`、原生观测列表和 MCP `get_messages`。权限为 `messages:read` 加当前账号范围。普通消息没有该字段。示例为脱敏数据：
 
@@ -88,7 +98,7 @@ members为1至8个不同的精确账号，不接受昵称或@所有人。客户�
 
 ## 历史补读与导出
 
-按引用回查：向 `POST /api/v1/messages/recovery` 发送 `{"action":"locate_message","account_id":"acct_example","id":"capture_example","username":"example-group@chatroom","server_id":"18446744073709551615","request_id":"quote-lookup-example-01"}`。`id` 为所选本地归档，`username`、`server_id` 对应 `quote.target`；权限为 `messages:read` 加当前账号范围。MCP 可用 `api_read` 转发同一请求。成功返回 `position.page` 和 `position.row`，用同路径 `"action":"page"`、`"index":position.page` 读取该行；读取时核对会话及完整 ID。归档没有该消息返回 `404 MESSAGE_NOT_IN_CAPTURE`，冲突副本返回 `409 MESSAGE_ID_AMBIGUOUS`。它不搜索相似正文，也不从微信服务器恢复缺失记录。
+按引用回查：向 `POST /api/v1/messages/recovery` 发送 `{"action":"locate_message","account_id":"acct_example","id":"capture_example","username":"example-group@chatroom","server_id":"18446744073709551615","request_id":"quote-lookup-example-01"}`。`id` 为所选本地归档，`username`、`server_id` 对应 `quote.target`；权限为 `messages:read` 加当前账号范围。MCP 可用 `api_read` 转发同一请求。成功返回 `position.page` 和 `position.row`，用同路径 `"action":"page"`、`"index":position.page` 读取该行；读取时核对会话及完整 ID。归档没有该消息返回 `404 MESSAGE_NOT_IN_CAPTURE`，冲突副本返回 `409 MESSAGE_ID_AMBIGUOUS`。本地新增、修改或标记缺失的记录不作为原消息证据。它不搜索相似正文，也不从微信服务器恢复缺失记录。
 
 精确归档定位和分页不返回公开卡片 URL。若已另行在实时会话视图找到同一原消息，支持的卡片可能有显式 HTTP(S) 展示地址；引用标题、缩略图和媒体传输地址都不是替代。只有已经归档的媒体可用 `POST /api/v1/messages/recovery/media/content` 读取：传 `account_id`、归档 `id`、`index`、`row`、`request_id`，需要 `messages:read`、`media:read` 和账号范围。返回该消息关联的已保存内容，格式可能已转换；没有归档内容则返回 404，不保证拿到逐字节的微信原始文件。
 

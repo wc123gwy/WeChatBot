@@ -29,7 +29,7 @@ use uuid::Uuid;
 use werc_application::ports::Repository;
 use werc_domain::{Account, AccountState, AppError, AppResult, Event, Principal, TokenInfo};
 
-const MIGRATIONS: &[&str] = & [
+const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001.sql"),
     include_str!("../migrations/0002.sql"),
     include_str!("../migrations/0003.sql"),
@@ -53,6 +53,7 @@ const MIGRATIONS: &[&str] = & [
     include_str!("../migrations/0021.sql"),
     include_str!("../migrations/0022.sql"),
     include_str!("../migrations/0023.sql"),
+    include_str!("../migrations/0024.sql"),
 ];
 
 pub const CURRENT_SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
@@ -75,44 +76,69 @@ impl SqliteRepository {
     }
 
     pub fn open(path: &Path) -> AppResult<Self> {
+        Self::open_with_migration_marker(path, || Ok(()))
+    }
+
+    /// Called just before committing an upgrade transaction. A marker failure
+    /// rolls the whole migration back; same-schema startup never calls it.
+    pub fn open_with_migration_marker(
+        path: &Path,
+        before_commit: impl FnOnce() -> AppResult<()>,
+    ) -> AppResult<Self> {
         let connection = Connection::open(path).map_err(|_| AppError::internal())?;
         connection
             .busy_timeout(std::time::Duration::from_secs(3))
             .map_err(|_| AppError::internal())?;
         migration_backup::before_upgrade(&connection, path)?;
-        Self::initialize(connection)
+        Self::initialize_with_migration_marker(connection, before_commit)
     }
 
     pub fn in_memory() -> AppResult<Self> {
         Self::initialize(Connection::open_in_memory().map_err(|_| AppError::internal())?)
     }
 
-    fn initialize(mut connection: Connection) -> AppResult<Self> {
+    fn initialize(connection: Connection) -> AppResult<Self> {
+        Self::initialize_with_migration_marker(connection, || Ok(()))
+    }
+
+    fn initialize_with_migration_marker(
+        mut connection: Connection,
+        before_commit: impl FnOnce() -> AppResult<()>,
+    ) -> AppResult<Self> {
         connection
             .busy_timeout(std::time::Duration::from_secs(3))
             .map_err(|_| AppError::internal())?;
         connection
             .execute_batch("PRAGMA foreign_keys = ON;")
             .map_err(|_| AppError::internal())?;
-        let version: i64 = connection
-            .query_row("PRAGMA user_version", [], |r| r.get(0))
-            .map_err(|_| AppError::internal())?;
-        if version < 0 || version > CURRENT_SCHEMA_VERSION {
-            return Err(AppError::new(
-                "STORE_VERSION_UNSUPPORTED",
-                "产品数据库由更高版本创建",
-            ));
-        }
-        for (index, migration) in MIGRATIONS.iter().enumerate() {
+        let schema = |c: &Connection| -> AppResult<usize> {
+            let version: i64 = c
+                .query_row("PRAGMA user_version", [], |r| r.get(0))
+                .map_err(|_| AppError::internal())?;
+            if !(0..=CURRENT_SCHEMA_VERSION).contains(&version) {
+                return Err(AppError::new(
+                    "STORE_VERSION_UNSUPPORTED",
+                    "产品数据库由更高版本创建",
+                ));
+            }
+            Ok(version as usize)
+        };
+        if schema(&connection)? < MIGRATIONS.len() {
             let tx = connection
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .map_err(|_| AppError::internal())?;
-            let current: i64 = tx
-                .query_row("PRAGMA user_version", [], |r| r.get(0))
-                .map_err(|_| AppError::internal())?;
-            if current == index as i64 {
-                tx.execute_batch(migration)
-                    .map_err(|_| AppError::internal())?;
+            let current = schema(&tx)?;
+            if current < MIGRATIONS.len() {
+                for migration in &MIGRATIONS[current..] {
+                    tx.execute_batch(migration)
+                        .map_err(|_| AppError::internal())?;
+                }
+                if schema(&tx)? != MIGRATIONS.len() {
+                    return Err(AppError::internal());
+                }
+                // Sync the handshake before COMMIT. A crash after this point may
+                // leave a newer schema, so the updater must preserve both copies.
+                before_commit()?;
             }
             tx.commit().map_err(|_| AppError::internal())?;
         }
@@ -385,6 +411,29 @@ impl Repository for SqliteRepository {
     }
     fn commit_receive(&self, data: &werc_domain::receive::ReceiveCommit<'_>) -> AppResult<bool> {
         self.commit_receive_store(data)
+    }
+    fn next_receive_author(&self, account: &str, now: i64) -> AppResult<Option<(i64, u32)>> {
+        self.connection()?.query_row("SELECT position,attempts FROM receive_author_pending WHERE account_id=?1 AND retry_at<=?2 ORDER BY retry_at,position LIMIT 1", params![account,now], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(|_|AppError::internal())
+    }
+    fn finish_receive_author(
+        &self,
+        account: &str,
+        position: i64,
+        revision: i64,
+        retry_at: Option<i64>,
+        author: Option<&werc_domain::receive::ProtectedReceivedText>,
+    ) -> AppResult<()> {
+        self.finish_receive_author_store(account, position, revision, retry_at, author)
+    }
+    fn received_text_position(&self, account: &str, id: &str) -> AppResult<Option<i64>> {
+        self.connection()?
+            .query_row(
+                "SELECT position FROM received_texts WHERE account_id=?1 AND id=?2",
+                params![account, id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|_| AppError::internal())
     }
     fn received_text_by_id(
         &self,
@@ -972,5 +1021,66 @@ impl Repository for SqliteRepository {
             })
         })
         .collect()
+    }
+}
+
+#[cfg(test)]
+mod migration_marker_tests {
+    use super::*;
+
+    #[test]
+    fn schema_commit_marker_is_skipped_on_same_schema_and_failure_leaves_old_schema() {
+        let directory = std::env::temp_dir().join(format!("werc-marker-test-{}", Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        let path = directory.join("state.sqlite3");
+        let version = 23; // Schema immediately before receive_author_pending.
+        let db = Connection::open(&path).unwrap();
+        for sql in &MIGRATIONS[..version as usize] {
+            db.execute_batch(sql).unwrap();
+        }
+        drop(db);
+        let version_on_disk = || -> i64 {
+            Connection::open(&path)
+                .unwrap()
+                .query_row("PRAGMA user_version", [], |row| row.get(0))
+                .unwrap()
+        };
+        let rejected = SqliteRepository::open_with_migration_marker(&path, || {
+            assert_eq!(version_on_disk(), version);
+            Err(AppError::new(
+                "TEST_MARKER_FAILED",
+                "synthetic marker failure",
+            ))
+        });
+        assert_eq!(rejected.err().unwrap().code, "TEST_MARKER_FAILED");
+        assert_eq!(version_on_disk(), version);
+        let db = Connection::open(&path).unwrap();
+        assert!(
+            !db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='receive_author_pending')",
+                [],
+                |row| row.get::<_, bool>(0)
+            )
+            .unwrap()
+        );
+        drop(db);
+        drop(
+            SqliteRepository::open_with_migration_marker(&path, || {
+                assert_eq!(version_on_disk(), version);
+                Ok(())
+            })
+            .unwrap(),
+        );
+        assert_eq!(version_on_disk(), CURRENT_SCHEMA_VERSION);
+        drop(
+            SqliteRepository::open_with_migration_marker(&path, || {
+                panic!("same schema must not disable portable binary rollback")
+            })
+            .unwrap(),
+        );
+        for file in std::fs::read_dir(&directory).unwrap() {
+            std::fs::remove_file(file.unwrap().path()).unwrap();
+        }
+        std::fs::remove_dir(directory).unwrap();
     }
 }

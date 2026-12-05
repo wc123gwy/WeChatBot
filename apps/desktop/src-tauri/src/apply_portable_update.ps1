@@ -2,6 +2,8 @@ param([int]$PreviousPid, [string]$Program, [string]$DataDirectory)
 $ErrorActionPreference = 'Stop'
 $payload = Join-Path $PSScriptRoot 'payload'
 $rollback = Join-Path $PSScriptRoot 'previous'
+# Keep the marker name compatible with older payloads. New builds write it
+# only immediately before a schema upgrade can commit.
 $started = Join-Path $PSScriptRoot 'profile-access'
 $ready = Join-Path $PSScriptRoot 'ready'
 $failed = Join-Path $PSScriptRoot 'failed'
@@ -42,7 +44,7 @@ try {
                 $updated.Kill()
                 if (-not $updated.WaitForExit(5000)) { throw 'Updated process could not be stopped' }
             }
-            # Recheck after the process stops; it may have reached the profile while being stopped.
+            # Recheck after the process stops; an upgrade may have reached COMMIT.
             if (-not [IO.File]::Exists($started)) {
                 if ([IO.Directory]::Exists($Program)) { [IO.Directory]::Move($Program, $payload) }
                 [IO.Directory]::Move($rollback, $Program)

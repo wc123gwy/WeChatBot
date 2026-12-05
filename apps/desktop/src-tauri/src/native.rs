@@ -241,7 +241,11 @@ pub(super) async fn native_processes(
             Vec::new()
         };
         let main = werc_wechat_win::setup::main_window_processes(&candidates);
-        Ok(if main.is_empty() { candidates } else { main })
+        Ok(if main.is_empty() {
+            werc_wechat_win::setup::main_process_candidates(&candidates)
+        } else {
+            main
+        })
     })
     .await
 }

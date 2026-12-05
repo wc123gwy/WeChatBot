@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import App from './App';
 
 const root = new URL('../../../', import.meta.url);
 
 describe('用户指定的应用图标', () => {
-  it('保留上传原图，透明补边后的 PNG 为正方形', () => {
-    const original = readFileSync(new URL('assets/app-icon-original.jpg', root));
+  const source = new URL('assets/app-icon-original.jpg', root);
+  it.skipIf(!existsSync(source))('非公开的参考原图保留原始字节', () => {
+    const original = readFileSync(source);
     expect(createHash('sha256').update(original).digest('hex')).toBe('eb8de2145bdc0c5f2752bc7e9af40ff91771cb915c8659aa93bc593c5e274f47');
+  });
+
+  it('公开的发行图标 PNG 为正方形', () => {
     const png = readFileSync(new URL('assets/app-icon.png', root));
     expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
     expect(png.readUInt32BE(16)).toBe(1050);

@@ -5,7 +5,7 @@ use zeroize::{Zeroize, Zeroizing};
 pub mod forward_file;
 pub mod forward_media;
 mod inbound_quote;
-pub use inbound_quote::{InboundQuote, QuoteTarget, display_received};
+pub use inbound_quote::{InboundQuote, QuoteTarget, display_received, received_xml};
 mod record_detail;
 mod record_tree;
 pub mod records;
@@ -31,6 +31,47 @@ pub fn display(kind: u32, body: &str) -> Option<DisplayContent> {
             detail: records::extract(kind, body).ok()??,
         }),
     }
+}
+
+/// Attachment display fields only; transport credentials and cache paths are never projected.
+#[derive(Debug, Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct FileDisplay {
+    pub name: String,
+    pub size_bytes: Option<u64>,
+    pub extension: Option<String>,
+}
+fn file_display(name: &str, size: &str) -> Option<FileDisplay> {
+    crate::file::validate_file_name(name).ok()?;
+    let size_bytes = size
+        .parse::<u64>()
+        .ok()
+        .filter(|n| *n <= 9_007_199_254_740_991 && n.to_string() == size);
+    let extension = name.rsplit_once('.').and_then(|(base, extension)| {
+        (!base.is_empty()
+            && (1..=24).contains(&extension.len())
+            && extension.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .then(|| extension.to_ascii_lowercase())
+    });
+    Some(FileDisplay {
+        name: name.into(),
+        size_bytes,
+        extension,
+    })
+}
+pub fn display_file(kind: u32, xml: &str) -> Option<FileDisplay> {
+    if kind != 49 {
+        return None;
+    }
+    let root = document(xml).ok()?;
+    let (app, kind) = app_node(&root).ok()?;
+    if kind != 6 {
+        return None;
+    }
+    let size = match app.child("appattach").ok()? {
+        Some(node) => node.value("totallen").ok()?.trim(),
+        None => "",
+    };
+    file_display(app.value("title").ok()?, size)
 }
 
 const INVALID: &str = "MESSAGE_CARD_INVALID";
@@ -89,6 +130,9 @@ pub struct RecordEntry {
     /// Only a capability hint. Credentials remain in the authenticated source.
     pub image_available: bool,
     pub file_available: bool,
+    pub video_available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<FileDisplay>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<Box<MessageCard>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -223,6 +267,7 @@ fn keep_text(name: &str) -> bool {
             | "datasize"
             | "fullmd5"
             | "datatitle"
+            | "totallen"
             | "link"
             | "desc"
             | "lat"

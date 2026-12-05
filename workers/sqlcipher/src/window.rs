@@ -178,6 +178,11 @@ pub(crate) fn read_in_view(
         "CASE WHEN coalesce(length(CAST({compressed} AS BLOB)),0)>0 THEN {compressed} ELSE {content} END"
     );
     let predicate = if let Some(filter) = filter {
+        let exact_server = if filter.server_id.is_some() {
+            format!("{server}=?6")
+        } else {
+            "?6 IS NULL".into()
+        };
         let filter = filter.clone();
         c.create_scalar_function(
             "werc_message_matches",
@@ -208,7 +213,7 @@ pub(crate) fn read_in_view(
         )
         .map_err(|_| "LIVE_QUERY_UNAVAILABLE")?;
         format!(
-            " AND (?4 IS NULL OR {time}>=?4) AND (?5 IS NULL OR {time}<?5) AND (?6 IS NULL OR {server}=?6) AND (?7 IS NULL OR ({sender}) COLLATE BINARY=?7) AND werc_message_matches({kind},({selected}),({sender}))"
+            " AND (?4 IS NULL OR {time}>=?4) AND (?5 IS NULL OR {time}<?5) AND {exact_server} AND (?7 IS NULL OR ({sender}) COLLATE BINARY=?7) AND werc_message_matches({kind},({selected}),({sender}))"
         )
     } else {
         // Keep the parameter contract constant for unfiltered legacy reads.
@@ -224,7 +229,7 @@ pub(crate) fn read_in_view(
     let time_comparator = if newer { ">" } else { "<" };
     let order = if newer { "ASC" } else { "DESC" };
     let sql = format!(
-        "SELECT {id},{time},{kind},{server},CASE WHEN ({kind}=1 OR ({kind} & 4294967295) IN (3,37,42,43,47,48,49,50,10000,10002)) AND length(CAST(({selected}) AS BLOB))<=65536 THEN ({selected}) ELSE NULL END,CASE WHEN ({kind}=1 OR ({kind} & 4294967295) IN (3,37,42,43,47,48,49,50,10000,10002)) THEN length(CAST(({selected}) AS BLOB)) ELSE NULL END,{sender},CASE WHEN length(CAST(({source}) AS BLOB))<=65536 THEN ({source}) ELSE NULL END FROM \"{table}\" AS m WHERE (?2 IS NULL OR {time}{time_comparator}?2 OR ({time}=?2 AND {id}{comparator}?3)){predicate} ORDER BY {time} {order},{id} {order} LIMIT ?1"
+        "SELECT {id},{time},{kind},{server},CASE WHEN ({kind}=1 OR ({kind} & 4294967295) IN (3,37,42,43,47,48,49,50,62,10000,10002)) AND length(CAST(({selected}) AS BLOB))<=65536 THEN ({selected}) ELSE NULL END,CASE WHEN ({kind}=1 OR ({kind} & 4294967295) IN (3,37,42,43,47,48,49,50,62,10000,10002)) THEN length(CAST(({selected}) AS BLOB)) ELSE NULL END,{sender},CASE WHEN length(CAST(({source}) AS BLOB))<=65536 THEN ({source}) ELSE NULL END FROM \"{table}\" AS m WHERE (?2 IS NULL OR {time}{time_comparator}?2 OR ({time}=?2 AND {id}{comparator}?3)){predicate} ORDER BY {time} {order},{id} {order} LIMIT ?1"
     );
     let mut statement = c
         .prepare(&sql)
@@ -275,7 +280,7 @@ pub(crate) fn read_in_view(
         }
         previous = Some((timestamp, local_id));
         let decoded = if message_type != 1
-            && !matches!(message_type & 0xffffffff, 3 | 37 | 42 | 43 | 47 | 48 | 49 | 50 | 10000 | 10002)
+            && !matches!(message_type & 0xffffffff, 3 | 37 | 42 | 43 | 47 | 48 | 49 | 50 | 62 | 10000 | 10002)
         {
             Err("unsupported_type")
         } else if content_length.is_some_and(|n| n > crate::text::MAX_INPUT as i64) {
@@ -292,7 +297,7 @@ pub(crate) fn read_in_view(
         };
         let (text, metadata, content_status) = match decoded {
             Ok((metadata, status))
-                if matches!(message_type & 0xffffffff, 3 | 37 | 42 | 43 | 47 | 48 | 49 | 50 | 10000 | 10002) =>
+                if matches!(message_type & 0xffffffff, 3 | 37 | 42 | 43 | 47 | 48 | 49 | 50 | 62 | 10000 | 10002) =>
             {
                 (
                     None,
@@ -418,6 +423,14 @@ mod query_tests {
             newer_context: false,
             query: Some(LiveMessageQuery::default()),
         };
+        selection.query.as_mut().unwrap().server_id = Some("9007199254740993".into());
+        let exact = read_selected(&path, &key, 2, Some(&selection), None).unwrap();
+        assert_eq!(exact.rows.len(), 1);
+        assert_eq!(exact.rows[0].server_id.as_deref(), Some("9007199254740993"));
+        assert_eq!(exact.rows[0].sender_username.as_deref(), Some("owned"));
+        selection.query.as_mut().unwrap().server_id = Some("9007199254749999".into());
+        assert!(read_selected(&path, &key, 2, Some(&selection), None).unwrap().rows.is_empty());
+        selection.query.as_mut().unwrap().server_id = None;
         selection.query.as_mut().unwrap().text = Some("FIND ME".into());
         let result = read_selected(&path, &key, 2, Some(&selection), None).unwrap();
         assert_eq!(result.rows.len(), 1);
@@ -463,6 +476,7 @@ mod query_tests {
         selection.query.as_mut().unwrap().app_types.clear();
         for (kind, body) in [
             (37, "<msg fromusername='owned-peer' content='自动化测试申请' ticket='not-public'/>"),
+            (62, "<msg><videomsg cdnvideourl='aabb'/></msg>"),
             (50, "<voipmsg>已取消</voipmsg>"),
             (10000, "自动化测试：群成员变更通知"),
             (10002, "<sysmsg type='revokemsg'><revokemsg><newmsgid>9007199254740993</newmsgid><replacemsg>撤回通知</replacemsg></revokemsg></sysmsg>"),

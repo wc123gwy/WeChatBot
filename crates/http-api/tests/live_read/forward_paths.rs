@@ -205,3 +205,48 @@ async fn nested_image_http_path_preserves_scope_exclusivity_and_no_credentials()
     assert!(!String::from_utf8_lossy(&bytes).contains("cdndatakey"));
     assert!(f.repo.sends(&f.account).unwrap().is_empty());
 }
+
+#[test]
+fn nested_video_requires_exact_path_size_md5_and_reuses_only_its_own_cache() {
+    let f = Fixture::new();
+    let video = include_bytes!("../../../../tests/fixtures/owned-send-video.mp4");
+    let digest = "a86898e709870e4a8bb3b5628fbc14a2";
+    let entry = |hash: &str| {
+        format!(
+            "<dataitem datatype=\"4\"><cdndataurl>aabb</cdndataurl><cdndatakey>{}</cdndatakey><fullmd5>{hash}</fullmd5><datasize>{}</datasize></dataitem>",
+            "ab".repeat(16),
+            video.len()
+        )
+    };
+    let contents = format!(
+        "<msg><appmsg><type>19</type><recorditem><![CDATA[<recordinfo><datalist><dataitem datatype=\"17\"><recordxml><recordinfo><datalist>{}{}</datalist></recordinfo></recordxml></dataitem></datalist></recordinfo>]]></recorditem></appmsg></msg>",
+        entry(digest),
+        entry(&"11".repeat(16))
+    );
+    *f.reader.body.lock().unwrap() = contents;
+    let selection = selected_media(&f, false);
+    let read = |path: &[usize]| {
+        f.app.save_conversation_media_path_local(
+            &f.account,
+            &selection,
+            None,
+            Some(path),
+            "owned-forwarded-video",
+        )
+    };
+    let saved = read(&[0, 0]).unwrap();
+    assert_eq!(
+        saved.reference.kind,
+        werc_application::conversation_media::ConversationMediaKind::Video
+    );
+    let cached = read(&[0, 0]).unwrap();
+    assert_eq!(saved.reference.id, cached.reference.id);
+    let content = f
+        .app
+        .conversation_media_content_local(&f.account, &saved.reference)
+        .unwrap();
+    assert_eq!(content.mime, "video/mp4");
+    assert_eq!(content.file.bytes.as_slice(), video);
+    assert_eq!(read(&[0, 1]).err().unwrap().code, "FORWARD_MEDIA_INVALID");
+    assert!(read(&[0, 2]).is_err());
+}

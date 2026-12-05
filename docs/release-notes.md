@@ -1,15 +1,13 @@
-# WeRC v1.2.9
+# WeRC v1.2.10
 
 适用于 Windows 10 1903 及以上 / Windows 11 x64。首次运行按全屏引导连接微信，可选授权 Bot；应用密码默认关闭。支持消息收发、资料浏览与导出、离线归档、语音转写及 HTTP / MCP 接入。
 
-## 本版更新
+## 本版更新 / What's new
 
-- 实时群消息和补读记录提供可验证的微信作者 ID 与来源，未知时明确返回空。 / Live group messages and recovered records report the verified WeChat author ID and its source when available.
-
-- 私聊、群聊的入站引用统一提供回复正文、原消息会话和 ID，以及可核实的原作者与文字预览。 / Incoming private and group quotes now expose the reply, original conversation and message ID, and author or preview when available.
-- 归档回查按精确会话和消息 ID 定位；找不到原消息或副本冲突时返回明确错误。 / Exact archive lookup reports missing or conflicting originals.
-- 左键单击托盘图标直接打开主界面，右键保留菜单。 / Left-click the tray icon to open the main window; right-click for the menu.
-
+- 原生消息可按完整服务器 ID 精确回查；群消息增加可信 `@` 成员及来源，文件增加名称、大小和扩展名。 / Look up native observations by exact server ID, with verified group mentions and structured attachment fields.
+- 支持会话短视频和合并转发内的图片、视频、附件读取。 / Read short chat videos and supported images, videos, and attachments in nested forwarded records.
+- 群作者和 `@` 后台补齐，不阻塞收信、不重复投递；回执查询不再阻塞后续发送。 / Group metadata enriches in the background; receipt lookups no longer block later sends.
+- 修复归档原文识别、API 自动恢复与便携版更新回退。 / Fixed archive identity checks, automatic API restoration, and portable update rollback.
 
 ## 兼容与使用限制
 

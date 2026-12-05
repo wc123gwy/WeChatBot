@@ -202,12 +202,26 @@ pub trait Repository: Send + Sync {
         account: &str,
     ) -> AppResult<Option<werc_domain::receive::ReceiveCursor>>;
     fn commit_receive(&self, data: &werc_domain::receive::ReceiveCommit<'_>) -> AppResult<bool>;
+    fn next_receive_author(&self, _account: &str, _now: i64) -> AppResult<Option<(i64, u32)>> {
+        Ok(None)
+    }
+    fn finish_receive_author(
+        &self,
+        _account: &str,
+        _position: i64,
+        _revision: i64,
+        _retry_at: Option<i64>,
+        _author: Option<&werc_domain::receive::ProtectedReceivedText>,
+    ) -> AppResult<()> {
+        Ok(())
+    }
     fn received_texts(
         &self,
         account: &str,
         after: i64,
         limit: u32,
     ) -> AppResult<Vec<(i64, werc_domain::receive::ProtectedReceivedText)>>;
+    fn received_text_position(&self, account: &str, id: &str) -> AppResult<Option<i64>>;
     fn received_text_by_id(
         &self,
         account: &str,

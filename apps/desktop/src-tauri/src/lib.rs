@@ -687,7 +687,6 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
             "此配置已有程序运行，请从托盘打开",
         )
     })?;
-    updates::before_profile_access()?;
     let locations = storage_location::Locations::open(directory, &app.state::<startup::Startup>())?;
     let directory = locations.data.clone();
     app.manage(locations);
@@ -703,7 +702,14 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
     let repository = Arc::new(if live_verification {
         SqliteRepository::in_memory()?
     } else {
-        SqliteRepository::open(&directory.join("state.sqlite3"))?
+        SqliteRepository::open_with_migration_marker(&directory.join("state.sqlite3"), || {
+            updates::before_schema_commit().map_err(|_| {
+                AppError::new(
+                    "UPDATE_IO_FAILED",
+                    "无法记录结构升级状态，已取消本次结构升级",
+                )
+            })
+        })?
     });
     repository.purge_expired_audio()?;
     repository.purge_expired_images()?;
@@ -771,8 +777,7 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
                         )
                     })
                 });
-            if connected_process.is_some()
-                && (repaired_process != connected_process || restricted)
+            if connected_process.is_some() && (repaired_process != connected_process || restricted)
             {
                 let handle = capture_handle.clone();
                 let result = match tauri::async_runtime::spawn_blocking(
@@ -843,6 +848,25 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
             })
             .await;
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+    });
+    let author_application = application.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let worker = author_application.clone();
+            let result = tauri::async_runtime::spawn_blocking(move || {
+                let Ok(_work) = worker.begin_background_work() else {
+                    return Ok(false);
+                };
+                let Some(account) = worker.current_connection_local()?.account_id else {
+                    return Ok(false);
+                };
+                worker.step_receive_author_local(&account)
+            })
+            .await;
+            if !matches!(result, Ok(Ok(true))) {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
         }
     });
     let receiver_application = application.clone();
@@ -928,10 +952,31 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         }
     });
-    let send_handle = app.clone();
+    let receipt_application = application.clone();
     tauri::async_runtime::spawn(async move {
         let mut receipt_cursor: Option<(String, Option<i64>)> = None;
-        let mut last_receipt = std::time::Instant::now();
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            let reconciler = receipt_application.clone();
+            let cursor = receipt_cursor.clone();
+            if let Ok(Ok(next)) = tauri::async_runtime::spawn_blocking(move || {
+                let Some(account) = reconciler.current_connection_local()?.account_id else {
+                    return Ok::<_, werc_domain::AppError>(None);
+                };
+                let before = cursor
+                    .filter(|(a, _)| a == &account)
+                    .and_then(|(_, position)| position);
+                let progress = reconciler.reconcile_receipt_page_local(&account, before)?;
+                Ok(Some((account, progress.next_cursor)))
+            })
+            .await
+            {
+                receipt_cursor = next;
+            }
+        }
+    });
+    let send_handle = app.clone();
+    tauri::async_runtime::spawn(async move {
         loop {
             let sender = application.clone();
             let handle = send_handle.clone();
@@ -947,28 +992,6 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
                 result
             })
             .await;
-            if last_receipt.elapsed() >= std::time::Duration::from_secs(5) {
-                last_receipt = std::time::Instant::now();
-                let reconciler = application.clone();
-                let cursor = receipt_cursor.clone();
-                if let Ok(Ok(next)) = tauri::async_runtime::spawn_blocking(move || {
-                    let Ok(_work) = reconciler.begin_background_work() else {
-                        return Ok(None);
-                    };
-                    let Some(account) = reconciler.current_connection_local()?.account_id else {
-                        return Ok::<_, werc_domain::AppError>(None);
-                    };
-                    let before = cursor
-                        .filter(|(a, _)| a == &account)
-                        .and_then(|(_, position)| position);
-                    let progress = reconciler.reconcile_receipt_page_local(&account, before)?;
-                    Ok(Some((account, progress.next_cursor)))
-                })
-                .await
-                {
-                    receipt_cursor = next;
-                }
-            }
             if !matches!(send_result, Ok(Ok(true))) {
                 let _ = tokio::time::timeout(
                     std::time::Duration::from_secs(1),

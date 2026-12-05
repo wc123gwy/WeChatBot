@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "WeRC Native API",
-    "version": "1.2.6",
+    "version": "1.2.10",
     "description": "Windows 微信消息与资料接口。HTTP 和 MCP 共用同一核心；发送结果以任务状态为准，历史补读受本机数据限制。"
   },
   "servers": [
@@ -16,6 +16,66 @@
     }
   ],
   "paths": {
+    "/api/v1/messages/native/lookup": {
+      "get": {
+        "operationId": "lookupNativeReceivedMessage",
+        "description": "按账号、精确会话与完整非零 64 位服务器消息 ID 查询本机已持久化原生观测；需 messages:read、该账号范围以及当前已认证的原生登录。参数使用十进制字符串；接受数据库负数表示与对应 unsigned 位模式。不按正文匹配，不扫描其他会话或远程历史。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AccountId"
+          },
+          {
+            "name": "conversation",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "server_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^-?[1-9][0-9]{0,19}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "同一原生观测行，包括 position、author、mentions 及可用的 file 等字段。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/NativeReceivedPage/properties/data/items"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "会话或 ID 格式无效。"
+          },
+          "401": {
+            "description": "授权失效。"
+          },
+          "403": {
+            "description": "权限或账号范围不足。"
+          },
+          "404": {
+            "description": "MESSAGE_NOT_IN_OBSERVATIONS：该登录身份和会话未观测到这个 ID。"
+          }
+        }
+      }
+    },
     "/api/v1/messages/native": {
       "get": {
         "operationId": "nativeReceivedTexts",
@@ -300,7 +360,7 @@
     "/api/v1/events": {
       "get": {
         "operationId": "listEvents",
-        "description": "当前为账号登记、来源绑定、音频资产与本地任务等产品事件，不是微信消息。需要 events:read。事件无自动过期清理，暂无游标过期语义。",
+        "description": "账号登记、来源绑定、音频资产与本地任务等产品事件。receive.author_updated 的 payload.position 指向已补齐作者的原生消息；使用 messages:read 调用原生消息列表（after=position-1、limit=1）并核对 position。事件列表需要 events:read 和该账号权限；无游标过期语义。",
         "parameters": [
           {
             "$ref": "#/components/parameters/AccountId"
@@ -335,7 +395,7 @@
     "/api/v1/events/stream": {
       "get": {
         "operationId": "streamEvents",
-        "description": "SSE；至少一次投递，客户端去重。按秒复核令牌与暂停状态；只能使用Authorization头，不接受查询令牌。",
+        "description": "SSE；至少一次投递，客户端去重。receive.author_updated 只包含原生消息位置，不会重新投递消息。按秒复核令牌与暂停状态；只能使用Authorization头，不接受查询令牌。",
         "parameters": [
           {
             "$ref": "#/components/parameters/AccountId"
@@ -1726,7 +1786,7 @@
       ],
       "post": {
         "operationId": "downloadNativeReceivedVideo",
-        "description": "需要messages:read、media:write及资料范围。只接受已保存的type43会话观测，显式原生下载；声明与完成字节各最多16MiB，二者可以不同。验证H.264 / AAC MP4容器、样本字节范围、最多10分钟与4096边长后，以原始字节加密缓存24小时。每个资料最多64MiB / 32项。容器校验不等于完整码流解码。缓存存在则复用；不发送、不清gap。执行前与输出前重新鉴权。",
+        "description": "需要messages:read、media:write及资料范围。接受已保存且元数据完整的 type43 普通视频和 type62 会话短视频（不含视频号），显式原生下载；声明与完成字节各最多16MiB，二者可以不同。验证H.264 / AAC MP4容器、样本字节范围、最多10分钟与4096边长后，以原始字节加密缓存24小时。每个资料最多64MiB / 32项。容器校验不等于完整码流解码。缓存存在则复用；不发送、不清gap。执行前与输出前重新鉴权。",
         "responses": {
           "200": {
             "description": "data为VideoAsset（id/account_id/sha256/size/video/created_at/expires_at），video包含width/height/duration_ms/audio，sent=false"
@@ -2909,7 +2969,7 @@
     "/api/v1/messages/live/conversation/media": {
       "post": {
         "operationId": "saveSelectedConversationMedia",
-        "description": "需要messages:read、media:write及账号范围。认证会话窗口选中消息；合并视图须提供精确source标签。语音按会话、服务器ID和时间查询；图片、视频和附件由当前原生身份下载；表情读取同账号缓存。完整校验后加密保存24小时，提交前重新核对窗口、来源、身份、密钥与取消。原始XML、密钥及路径不进入公共响应。无外发。 可选forward_index为合并记录内0起始条目序号（0..99）；目前仅支持具备完整凭据的type2图片，下载后核原始大小与MD5并完整解码。不接受客户端下载凭据。forward_path与forward_index互斥，选择各层type2图片或type8附件，类型从认证XML推导。图片下载原图并完整校验大小、MD5和解码；附件仅读取同账号微信本地缓存，完整大小和MD5相等后加密保存，缺失时返回404，不尝试CDN回退。",
+        "description": "需要messages:read、media:write及账号范围。认证会话窗口选中消息；合并视图须提供精确source标签。语音按会话、服务器ID和时间查询；图片、视频和附件由当前原生身份下载；表情读取同账号缓存。完整校验后加密保存24小时，提交前重新核对窗口、来源、身份、密钥与取消。原始XML、密钥及路径不进入公共响应。无外发。 可选forward_index为合并记录内0起始条目序号（0..99）；目前仅支持具备完整凭据的type2图片，下载后核原始大小与MD5并完整解码。不接受客户端下载凭据。forward_path与forward_index互斥，选择各层 type2 图片、type4 视频或 type8 附件，类型从认证 XML 推导；视频要求完整描述符，下载后核对原始长度和 MD5 再验证 MP4。图片下载原图并完整校验大小、MD5和解码；附件仅读取同账号微信本地缓存，完整大小和MD5相等后加密保存，缺失时返回404，不尝试CDN回退。",
         "requestBody": {
           "required": true,
           "content": {
@@ -8704,7 +8764,7 @@
                     "items": {
                       "$ref": "#/components/schemas/ForwardRecordEntry"
                     },
-                    "description": "所有层级共享最多100条/4层。图片和附件按完整forward_path定位；图片读取原图，附件读取同账号本地缓存。仅具备完整描述符的条目提供读取入口。"
+                    "description": "所有层级共享最多100条/4层。图片、视频和附件按完整forward_path定位；图片读取原图，附件读取同账号本地缓存。仅具备完整描述符的条目提供读取入口。"
                   },
                   "omitted": {
                     "type": "integer",
@@ -8932,6 +8992,61 @@
           }
         }
       },
+      "MessageMentions": {
+        "type": "object",
+        "required": [
+          "member_ids",
+          "all",
+          "source"
+        ],
+        "properties": {
+          "member_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "all": {
+            "type": "boolean",
+            "description": "已核验的原生 notify@all，与成员 ID 分开。"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "wechat_message_database",
+              "unknown"
+            ],
+            "description": "来自同一消息的 msgsource/atuserlist；unknown 不表示已确认没有提及。"
+          }
+        }
+      },
+      "MessageFile": {
+        "type": "object",
+        "required": [
+          "name",
+          "size_bytes",
+          "extension"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "extension": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "MessageAuthor": {
         "type": "object",
         "required": ["id", "source"],
@@ -8944,7 +9059,7 @@
           "source": {
             "type": "string",
             "enum": ["wechat_message_database", "wechat_private_conversation", "unknown"],
-            "description": "wechat_message_database：消息库 real_sender_id 经 Name2Id 解析。wechat_private_conversation：已认证的入站私聊对端。unknown：没有充分证据。"
+            "description": "wechat_message_database：消息库 real_sender_id 经 Name2Id 解析。wechat_private_conversation：已认证的入站私聊对端。unknown：没有充分证据；新入站群消息的作者可能随后在同一 position 补齐。"
           }
         }
       },
@@ -9038,6 +9153,7 @@
               "required": [
                 "position",
                 "author",
+                "mentions",
                 "payload"
               ],
               "properties": {
@@ -9047,6 +9163,12 @@
                 },
                 "author": {
                   "$ref": "#/components/schemas/MessageAuthor"
+                },
+                "mentions": {
+                  "$ref": "#/components/schemas/MessageMentions"
+                },
+                "file": {
+                  "$ref": "#/components/schemas/MessageFile"
                 },
                 "payload": {
                   "$ref": "#/components/schemas/NativeReceivedPayload"
@@ -9145,7 +9267,7 @@
                           "items": {
                             "$ref": "#/components/schemas/ForwardRecordEntry"
                           },
-                          "description": "所有层级共享最多100条/4层。图片和附件按完整forward_path定位；图片读取原图，附件读取同账号本地缓存。仅具备完整描述符的条目提供读取入口。"
+                          "description": "所有层级共享最多100条/4层。图片、视频和附件按完整forward_path定位；图片读取原图，附件读取同账号本地缓存。仅具备完整描述符的条目提供读取入口。"
                         },
                         "omitted": {
                           "type": "integer",
@@ -9300,7 +9422,8 @@
           "data_type",
           "text",
           "image_available",
-          "file_available"
+          "file_available",
+          "video_available"
         ],
         "properties": {
           "author": {
@@ -9325,14 +9448,21 @@
           },
           "image_available": {
             "type": "boolean",
-            "description": "仅外层type2条目可提供原图读取入口；不保证CDN仍保留原图，深层媒体暂不下载。"
+            "description": "任意受支持层级内具备完整描述符的 type2 图片可尝试读取；不保证原图仍可下载。"
           },
           "nested": {
             "$ref": "#/components/schemas/NestedForwardRecord"
           },
           "file_available": {
             "type": "boolean",
-            "description": "附件元数据完整，可尝试读取同账号本地缓存；不保证文件已缓存，不返回文件名、路径或凭据。"
+            "description": "附件元数据完整，可尝试读取同账号本地缓存；不保证文件已缓存；不返回路径或凭据。"
+          },
+          "video_available": {
+            "type": "boolean",
+            "description": "type4 视频的完整原文件描述符可用，不保证远端仍有原文件。"
+          },
+          "file": {
+            "$ref": "#/components/schemas/MessageFile"
           },
           "detail": {
             "oneOf": [
@@ -10808,6 +10938,12 @@
                 },
                 "author": {
                   "$ref": "#/components/schemas/MessageAuthor"
+                },
+                "mentions": {
+                  "$ref": "#/components/schemas/MessageMentions"
+                },
+                "file": {
+                  "$ref": "#/components/schemas/MessageFile"
                 }
               }
             }

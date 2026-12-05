@@ -18,6 +18,32 @@ export function useConnectionResume(enabled:boolean,data:Bootstrap,nativeStatus:
   const accountId=data.current_connection.account_id;
   const connected=Boolean(accountId&&nativeStatus?.connected&&nativeStatus.account_id===accountId);
   const [state,setState]=useState<ResumeNotice|null>(null);
+  const [apiNotice,setApiNotice]=useState<ResumeNotice|null>(null);
+  useEffect(()=>{
+    if(!enabled||!desktopAvailable||!accountId||data.status.api_enabled)return;
+    const approvedAccount=accountId;
+    let active=true,pending=false;
+    async function restoreApi(){
+      const saved=readResume();
+      if(pending||saved?.accountId!==approvedAccount||saved.apiPort===null)return;
+      pending=true;
+      try{
+        const current=await command<Bootstrap>('bootstrap');
+        const latest=readResume();
+        if(!active||latest?.accountId!==approvedAccount||latest.apiPort!==saved.apiPort||
+          current.current_connection.account_id!==approvedAccount||current.current_connection.selection_required)return;
+        if(!current.status.api_enabled){
+          await command('set_api_enabled',{enabled:true,port:saved.apiPort});
+          await refresh();
+        }
+        if(active)setApiNotice(null);
+      }catch(e){if(active)setApiNotice({accountId:approvedAccount,kind:'api',message:e instanceof Error?e.message:String(e)});}
+      finally{pending=false;}
+    }
+    void restoreApi();
+    const timer=window.setInterval(()=>void restoreApi(),retryMs);
+    return()=>{active=false;window.clearInterval(timer);};
+  },[enabled,accountId,refresh,data.status.api_enabled]);
   useEffect(()=>{
     if(!enabled||!desktopAvailable||!accountId)return;
     let alive=true,busy=false,failedProcess:number|null=null,failedMessage='',retryAfter=0;
@@ -32,9 +58,9 @@ export function useConnectionResume(enabled:boolean,data:Bootstrap,nativeStatus:
     async function restore(){
       const saved=preference();
       if(busy)return;
-      if(!saved||(!saved.connect&&saved.apiPort===null)){failedProcess=null;clear();return;}
+      if(!saved?.connect){failedProcess=null;clear();return;}
       busy=true;
-      let kind:ResumeNotice['kind']='connection';
+      const kind='connection';
       try{
         let status=await command<NativeStatus>('native_status');
         if(!preference())return;
@@ -70,16 +96,7 @@ export function useConnectionResume(enabled:boolean,data:Bootstrap,nativeStatus:
             return;
           }
         }
-        if(!preference()||!status.connected||status.account_id!==accountId){clear();return;}
         failedProcess=null;
-        if(preference()?.apiPort==null||data.status.api_enabled){clear();return;}
-        const ready=await command<Bootstrap>('bootstrap');
-        const port=preference()?.apiPort;
-        if(port!=null&&!ready.status.api_enabled&&ready.current_connection.account_id===accountId&&!ready.current_connection.selection_required){
-          kind='api';
-          await command('set_api_enabled',{enabled:true,port});
-          await refresh();
-        }
         clear();
       }catch(e){show(kind,e instanceof Error?e.message:String(e));}
       finally{busy=false;}
@@ -87,8 +104,10 @@ export function useConnectionResume(enabled:boolean,data:Bootstrap,nativeStatus:
     void restore();
     const timer=window.setInterval(()=>void restore(),retryMs);
     return()=>{alive=false;window.clearInterval(timer);};
-  },[enabled,accountId,refresh,data.status.api_enabled]);
-  return enabled&&state?.accountId===accountId&&!(state.kind==='connection'&&connected)&&!(state.kind==='api'&&data.status.api_enabled)?state.message:'';
+  },[enabled,accountId,refresh]);
+  if(!enabled)return '';
+  if(apiNotice?.accountId===accountId&&!data.status.api_enabled)return apiNotice.message;
+  return state?.accountId===accountId&&!connected?state.message:'';
 }
 
 export function useNativeConnectionStatus(accountId:string|null,enabled:boolean){

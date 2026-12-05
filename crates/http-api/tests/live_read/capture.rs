@@ -2661,6 +2661,16 @@ async fn message_locator_requires_exact_scope_and_identity_and_rejects_conflicti
     batch["rows"][2]["message"]["local_id"] = serde_json::json!("2");
     persist(&mut doc, &batch);
     assert_eq!(locate().unwrap().copies, 2);
+    let verified = batch.clone();
+    batch["rows"][0]["message"]["content_status"] = serde_json::json!("edited_local");
+    batch["rows"][0]["message"]["sender_username"] = serde_json::json!("local-edited-author");
+    persist(&mut doc, &batch);
+    assert_eq!(locate().unwrap().position.row, 2);
+    batch["rows"][2]["message"]["content_status"] = serde_json::json!("edited_local");
+    persist(&mut doc, &batch);
+    assert_eq!(locate().err().unwrap().code, "MESSAGE_NOT_IN_CAPTURE");
+    batch = verified;
+    persist(&mut doc, &batch);
     f.app.enable_api(true);
     let token = f
         .app

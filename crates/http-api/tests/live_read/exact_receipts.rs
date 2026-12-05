@@ -1,8 +1,14 @@
 use super::*;
 
+type ReadPause = (
+    std::sync::mpsc::SyncSender<()>,
+    std::sync::mpsc::Receiver<()>,
+);
 struct ExactReader {
     inner: Arc<Reader>,
     mode: AtomicUsize,
+    native_evidence: AtomicUsize,
+    read_pause: Mutex<Option<ReadPause>>,
     submissions: AtomicUsize,
     queries: AtomicUsize,
     message_type: std::sync::atomic::AtomicU64,
@@ -50,11 +56,21 @@ impl CapabilityProvider for ExactReader {
     }
     fn reconcile_text(&self, s: TextReceiptQuery<'_>, _: Option<&str>) -> AppResult<SendReceipt> {
         self.queries.fetch_add(1, Ordering::SeqCst);
+        let native = self.native_evidence.load(Ordering::SeqCst);
         Ok(SendReceipt {
-            outbox_id: s.outbox_id.into(),
+            outbox_id: if native == 2 {
+                "other-task"
+            } else {
+                s.outbox_id
+            }
+            .into(),
             attempt_id: s.attempt_id.into(),
             context_digest: s.context_digest.into(),
-            evidence: SendEvidence::NativeQueued,
+            evidence: if native == 0 {
+                SendEvidence::NativeQueued
+            } else {
+                SendEvidence::ServerAccepted
+            },
             provider_reference: Some(
                 NativeMessageIdentity {
                     local_id: 487,
@@ -78,6 +94,10 @@ impl CapabilityProvider for ExactReader {
             .require(fingerprint)?;
         assert_eq!(s.username, "filehelper");
         assert_eq!(s.query.as_ref().unwrap().from_timestamp, Some(1700000000));
+        if let Some((started, release)) = self.read_pause.lock().unwrap().take() {
+            let _ = started.send(());
+            let _ = release.recv_timeout(std::time::Duration::from_secs(5));
+        }
         let mode = self.mode.load(Ordering::SeqCst);
         if mode == 0 {
             return Err(AppError::new(
@@ -130,6 +150,8 @@ fn start() -> (Fixture, Arc<ExactReader>, Application, String) {
     let p = Arc::new(ExactReader {
         inner: f.reader.clone(),
         mode: AtomicUsize::new(0),
+        native_evidence: AtomicUsize::new(0),
+        read_pause: Mutex::new(None),
         submissions: AtomicUsize::new(0),
         queries: AtomicUsize::new(0),
         message_type: std::sync::atomic::AtomicU64::new(1),
@@ -199,6 +221,89 @@ fn exact_receipt_survives_read_failure_reopen_and_connection_change_without_rese
     let disk = std::fs::read(f.directory.join("state.sqlite3")).unwrap();
     assert!(!disk.windows(19).any(|b| b == b"6828192415391867026"));
 }
+#[test]
+fn native_queued_never_promotes_or_resubmits_and_same_task_server_receipt_does_promote() {
+    let (f, p, app, id) = start();
+    p.inner.context.lock().unwrap().epoch = "owned-native-receipt".into();
+    let submitted = f.repo.send_status(&f.account, &id).unwrap();
+    assert_eq!(submitted.state, SendState::Unknown);
+    assert_eq!(submitted.evidence, Some(SendEvidence::NativeQueued));
+
+    for _ in 0..2 {
+        p.mode.store(6, Ordering::SeqCst);
+        let status = app.reconcile_send_local(&f.account, &id).unwrap();
+        assert_eq!(status.state, SendState::Unknown);
+        assert_eq!(status.evidence, Some(SendEvidence::Unknown));
+    }
+    p.mode.store(3, Ordering::SeqCst);
+    let status = app.reconcile_send_local(&f.account, &id).unwrap();
+    assert_eq!(status.state, SendState::Unknown);
+    assert_eq!(status.evidence, Some(SendEvidence::Unknown));
+    assert!(app.execute_send_local(&f.account, &id).is_err());
+    assert_eq!(p.submissions.load(Ordering::SeqCst), 1);
+
+    p.mode.store(1, Ordering::SeqCst);
+    let status = app.reconcile_send_local(&f.account, &id).unwrap();
+    assert_eq!(status.state, SendState::ServerAccepted);
+    assert_eq!(status.evidence, Some(SendEvidence::ServerAccepted));
+    assert!(app.execute_send_local(&f.account, &id).is_err());
+    assert_eq!(p.submissions.load(Ordering::SeqCst), 1);
+}
+#[test]
+fn broken_archive_does_not_hide_native_acceptance_for_the_same_attempt() {
+    let (f, p, app, id) = start();
+    p.native_evidence.store(2, Ordering::SeqCst);
+    assert_eq!(
+        app.reconcile_send_local(&f.account, &id).unwrap_err().code,
+        "RECEIPT_MISMATCH"
+    );
+    assert_eq!(
+        f.repo.send_status(&f.account, &id).unwrap().state,
+        SendState::Unknown
+    );
+    p.native_evidence.store(1, Ordering::SeqCst);
+    assert_eq!(
+        app.reconcile_send_local(&f.account, &id).unwrap().state,
+        SendState::ServerAccepted
+    );
+    assert_eq!(p.submissions.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn blocked_archive_receipt_read_does_not_block_new_submission() {
+    let (f, p, app, id) = start();
+    let next = app
+        .create_text_send_local(
+            &f.account,
+            "filehelper",
+            "new synthetic message",
+            "owned-while-reconciling",
+        )
+        .unwrap();
+    app.approve_text_send_local(
+        &f.account,
+        &next.metadata.id,
+        &next.metadata.request_digest,
+        true,
+    )
+    .unwrap();
+    let app = Arc::new(app);
+    let (started, waiting) = std::sync::mpsc::sync_channel(1);
+    let (release, paused) = std::sync::mpsc::sync_channel(1);
+    *p.read_pause.lock().unwrap() = Some((started, paused));
+    let reconciler = app.clone();
+    let account = f.account.clone();
+    let sweep = std::thread::spawn(move || reconciler.reconcile_send_local(&account, &id));
+    waiting
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .unwrap();
+    let result = app.execute_send_local(&f.account, &next.metadata.id);
+    let _ = release.send(());
+    assert_eq!(result.unwrap().state, SendState::Unknown);
+    assert_eq!(sweep.join().unwrap().unwrap_err().code, "LIVE_READ_FAILED");
+    assert_eq!(p.submissions.load(Ordering::SeqCst), 2);
+}
+
 #[test]
 fn exact_receipt_never_uses_body_matching_or_another_sender_or_replaced_source() {
     let (f, p, app, id) = start();

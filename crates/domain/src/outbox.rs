@@ -396,7 +396,7 @@ pub struct TextReceiptQuery<'a> {
     pub context: &'a SendContext,
 }
 
-#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct SendReceipt {
     pub outbox_id: String,

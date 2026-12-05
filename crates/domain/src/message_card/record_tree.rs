@@ -40,6 +40,15 @@ pub(super) fn entries(
         result.entries.push(RecordEntry {
             image_available: forward_media::from_item(item).is_ok(),
             file_available: forward_file::from_item(item).is_ok(),
+            video_available: forward_media::video_from_item(item).is_ok(),
+            file: if data_type == 8 {
+                item.value("datatitle")
+                    .ok()
+                    .zip(item.value("datasize").ok())
+                    .and_then(|(name, size)| super::file_display(name, size))
+            } else {
+                None
+            },
             detail: super::record_detail::parse(item)
                 .ok()
                 .flatten()

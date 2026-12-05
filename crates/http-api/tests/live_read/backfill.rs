@@ -443,8 +443,19 @@ fn incoming_group_author_matches_the_same_peer_across_groups_and_never_uses_the_
                 metadata: None,
             },
         ));
+        let before = f.reader.reads.load(Ordering::SeqCst);
         let progress = f.app.receive_once_local(&f.account).unwrap();
         assert!(progress.stored && progress.acknowledged);
+        assert_eq!(f.reader.reads.load(Ordering::SeqCst), before);
+        if target.ends_with("@chatroom") {
+            let initial =
+                serde_json::to_value(&f.app.received_texts_local(&f.account, after, 1).unwrap()[0])
+                    .unwrap();
+            assert_eq!(initial["author"]["source"], "unknown");
+            if server_id != "0" {
+                assert!(f.app.step_receive_author_local(&f.account).unwrap());
+            }
+        }
         let rows = f.app.received_texts_local(&f.account, after, 1).unwrap();
         assert_eq!(rows.len(), 1);
         let json = serde_json::to_value(&rows[0]).unwrap();
@@ -455,6 +466,14 @@ fn incoming_group_author_matches_the_same_peer_across_groups_and_never_uses_the_
         assert!(json["payload"].get("group_author_id").is_none());
         after = rows[0].position;
     }
+    let events = f.repo.events(0, &f.account, 100).unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.event_type == "receive.author_updated")
+            .count(),
+        2
+    );
     f.reader.legacy_sender.store(true, Ordering::SeqCst);
     f.app.step_backfill_local(&f.account).unwrap();
     let recovered =
@@ -462,5 +481,140 @@ fn incoming_group_author_matches_the_same_peer_across_groups_and_never_uses_the_
     assert_eq!(
         recovered["data"][0]["rows"][0]["author"],
         serde_json::json!({"id":null,"source":"unknown"})
+    );
+}
+
+#[tokio::test]
+async fn late_group_author_survives_repository_reopen_without_a_second_message() {
+    use axum::{body::Body, http::Request};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+    use werc_domain::receive::{ReceivedRoute, ReceivedText};
+    let f = Fixture::new();
+    f.prepare().unwrap();
+    let login = f.reader.context.lock().unwrap().sender_id.clone();
+    let group = "owned-a@chatroom";
+    f.reader.legacy_sender.store(true, Ordering::SeqCst);
+    *f.reader.quote_observation.lock().unwrap() = Some((
+        ReceivedRoute {
+            sender: group.into(),
+            receiver: login,
+            conversation: group.into(),
+        },
+        ReceivedText {
+            sequence: 1,
+            native_message_id: "9007199254741242".into(),
+            text: "synthetic group message".into(),
+            message_type: 1,
+            metadata: None,
+        },
+    ));
+    let progress = f.app.receive_once_local(&f.account).unwrap();
+    assert!(progress.stored && progress.acknowledged);
+    let initial =
+        serde_json::to_value(&f.app.received_texts_local(&f.account, 0, 1).unwrap()[0]).unwrap();
+    let position = initial["position"].as_i64().unwrap();
+    assert_eq!(initial["author"]["source"], "unknown");
+    let cursor = f
+        .repo
+        .events(0, &f.account, 100)
+        .unwrap()
+        .last()
+        .map_or(0, |e| e.event_id);
+    assert!(f.app.step_receive_author_local(&f.account).unwrap());
+    let path = f.directory.join("state.sqlite3");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(
+        db.execute(
+            "UPDATE receive_author_pending SET retry_at=0 WHERE position=?1 AND attempts=1",
+            [position]
+        )
+        .unwrap(),
+        1
+    );
+    drop(db);
+    f.reader.legacy_sender.store(false, Ordering::SeqCst);
+    let reopened = Arc::new(SqliteRepository::open(&path).unwrap());
+    let app = Arc::new(Application::new(reopened, f.reader.clone()));
+    assert!(app.step_receive_author_local(&f.account).unwrap());
+    assert!(!app.step_receive_author_local(&f.account).unwrap());
+    assert!(
+        app.received_texts_local(&f.account, position, 1)
+            .unwrap()
+            .is_empty()
+    );
+    app.enable_api(true);
+    let token = app
+        .issue_token_local(
+            "owned-author-test",
+            vec![f.account.clone()],
+            vec!["events:read".into(), "messages:read".into()],
+            1,
+        )
+        .unwrap();
+    let get = |endpoint: &str| {
+        werc_http_api::router(app.clone()).oneshot(
+            Request::builder()
+                .uri(endpoint)
+                .header("Authorization", format!("Bearer {}", token.secret))
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    let response = get(&format!(
+        "/api/v1/events?account_id={}&after={cursor}",
+        f.account
+    ))
+    .await
+    .unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    let events: serde_json::Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let events = events["data"].as_array().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["event_type"], "receive.author_updated");
+    assert_eq!(events[0]["payload"]["position"], position);
+    let stream = get(&format!(
+        "/api/v1/events/stream?account_id={}&after={cursor}",
+        f.account
+    ))
+    .await
+    .unwrap();
+    assert_eq!(stream.status().as_u16(), 200);
+    let mut body = stream.into_body();
+    let frame = tokio::time::timeout(std::time::Duration::from_secs(2), body.frame())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap()
+        .into_data()
+        .unwrap();
+    assert!(
+        std::str::from_utf8(&frame)
+            .unwrap()
+            .contains("event: receive.author_updated")
+    );
+    let response = get(&format!(
+        "/api/v1/messages/native?account_id={}&after={}&limit=1",
+        f.account,
+        position - 1
+    ))
+    .await
+    .unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    let messages: serde_json::Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let updated = &messages["data"][0];
+    assert_eq!(updated["position"], position);
+    assert_eq!(updated["payload"], initial["payload"]);
+    assert_eq!(initial["mentions"]["source"], "unknown");
+    assert_eq!(
+        updated["mentions"],
+        serde_json::json!({"member_ids":["owned-member"],"all":true,"source":"wechat_message_database"})
+    );
+    assert!(updated["payload"].get("group_at_user_list").is_none());
+    assert_eq!(
+        updated["author"],
+        serde_json::json!({"id":"owned-sender-1","source":"wechat_message_database"})
     );
 }

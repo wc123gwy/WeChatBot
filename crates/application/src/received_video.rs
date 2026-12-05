@@ -66,7 +66,7 @@ impl Application {
             .next()
             .filter(|r| r.position == position)
             .ok_or_else(|| AppError::new("RECEIVED_MEDIA_NOT_FOUND", "视频观测不存在"))?;
-        if row.payload.message.message_type != 43 {
+        if !matches!(row.payload.message.message_type, 43 | 62) {
             return Err(AppError::new(
                 "RECEIVED_MEDIA_INVALID",
                 "此观测不是已支持的视频",
@@ -114,7 +114,9 @@ impl Application {
                 "观测所属身份与当前连接不同",
             ));
         }
-        let descriptor = werc_domain::received_media::video_descriptor(&row.payload.message)?;
+        let mut message = row.payload.message.clone();
+        message.metadata = werc_domain::message_card::received_xml(&row.payload).map(str::to_owned);
+        let descriptor = werc_domain::received_media::video_descriptor(&message)?;
         let bytes = self
             .provider
             .download_received_video(&context, &descriptor)?;

@@ -99,7 +99,13 @@ impl Application {
             request_id,
             |page, row, record| {
                 let m = &record.message;
-                if m.server_id.as_deref().and_then(server_key) != Some(server) {
+                // Local edits can change every identity field. A matching local
+                // copy cannot establish the identity of a native original.
+                if matches!(
+                    m.content_status.as_str(),
+                    "edited_local" | "added_local" | "absent_local"
+                ) || m.server_id.as_deref().and_then(server_key) != Some(server)
+                {
                     return Ok(());
                 }
                 let signature = Sha256::digest(

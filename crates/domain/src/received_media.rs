@@ -15,6 +15,7 @@ pub struct ReceivedImageLink {
     pub asset_id: String,
     pub proof: String,
 }
+#[derive(Clone)]
 pub struct ReceivedImageDescriptor {
     pub file_key: Zeroizing<String>,
     pub aes_key: Zeroizing<String>,
@@ -48,12 +49,16 @@ pub fn image_descriptor_in_conversation(
 pub struct ReceivedVideoDescriptor {
     pub media: ReceivedImageDescriptor,
 }
-/// Only the ordinary received video object; no raw-video, thumbnail or URL fallback.
+/// Native ordinary video and short video use the same authenticated object shape;
+/// this does not authorize a raw-video, thumbnail, Finder or external URL fallback.
 pub fn video_descriptor(message: &ReceivedText) -> AppResult<ReceivedVideoDescriptor> {
+    if !matches!(message.message_type, 43 | 62) {
+        return Err(invalid());
+    }
     Ok(ReceivedVideoDescriptor {
         media: attribute_descriptor(
             message,
-            43,
+            message.message_type,
             "videomsg",
             "cdnvideourl",
             RECEIVED_VIDEO_MAX_BYTES,

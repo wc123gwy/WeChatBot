@@ -38,6 +38,36 @@ pub(super) async fn list(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct LookupQuery {
+    account_id: String,
+    conversation: String,
+    server_id: String,
+}
+pub(super) async fn lookup(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Query(q): Query<LookupQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let secret = bearer(&headers)?.to_owned();
+    let access = |p: &Principal, account: &str| {
+        p.require("messages:read")?;
+        p.require_account(account)
+    };
+    let app = state.application.clone();
+    let account = q.account_id.clone();
+    let worker_secret = secret.clone();
+    access(&app.authenticate(&secret)?, &account)?;
+    let row = local_work(state.application, move |app| {
+        access(&app.authenticate(&worker_secret)?, &q.account_id)?;
+        app.locate_received_message_local(&q.account_id, &q.conversation, &q.server_id)
+    })
+    .await?;
+    access(&app.authenticate(&secret)?, &account)?;
+    Ok(Json(json!({"data": row})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct ImageQuery {
     account_id: String,
 }

@@ -1220,6 +1220,13 @@ impl CapabilityProvider for Reader {
                 });
             }
         }
+        if selection.username == "owned-a@chatroom" {
+            for row in &mut window.rows {
+                if row.local_id == "250" && !self.legacy_sender.load(Ordering::SeqCst) {
+                    row.at_user_list = Some(vec!["owned-member".into(), "notify@all".into()]);
+                }
+            }
+        }
         if selection.username == "owned-empty-recipient" {
             window.rows.clear();
             window.has_older = false;

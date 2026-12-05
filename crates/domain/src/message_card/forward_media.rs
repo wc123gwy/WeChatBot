@@ -2,18 +2,19 @@
 use super::Node;
 use crate::{
     AppError, AppResult,
-    received_media::{RECEIVED_MEDIA_MAX_BYTES, ReceivedImageDescriptor},
+    received_media::{RECEIVED_MEDIA_MAX_BYTES, RECEIVED_VIDEO_MAX_BYTES, ReceivedImageDescriptor},
 };
 use md5::{Digest, Md5};
 use zeroize::Zeroizing;
 
-pub struct ForwardImage {
+pub struct ForwardObject {
     pub media: ReceivedImageDescriptor,
     md5: Zeroizing<String>,
 }
 pub enum ForwardMedia {
-    Image(ForwardImage),
+    Image(ForwardObject),
     File(super::forward_file::ForwardFile),
+    Video(ForwardObject),
 }
 /// The authenticated record chooses the transport. A UI path never carries
 /// credentials, file names, or an independently supplied media type.
@@ -21,6 +22,9 @@ pub fn descriptor(xml: &str, path: &[usize]) -> AppResult<ForwardMedia> {
     super::record_tree::with_item(xml, path, |item| match item.data_type {
         Some(2) => from_item(item)
             .map(ForwardMedia::Image)
+            .map_err(|_| super::INVALID),
+        Some(4) => video_from_item(item)
+            .map(ForwardMedia::Video)
             .map_err(|_| super::INVALID),
         Some(8) => super::forward_file::from_item(item)
             .map(ForwardMedia::File)
@@ -30,26 +34,35 @@ pub fn descriptor(xml: &str, path: &[usize]) -> AppResult<ForwardMedia> {
     .map_err(|_| {
         AppError::new(
             "FORWARD_MEDIA_INVALID",
-            "该转发条目没有可读取的完整图片或附件",
+            "该转发条目没有可读取的完整图片、视频或附件",
         )
     })
 }
 fn invalid() -> AppError {
-    AppError::new("FORWARD_MEDIA_INVALID", "该转发条目没有可读取的完整图片")
+    AppError::new(
+        "FORWARD_MEDIA_INVALID",
+        "该转发条目没有可读取的完整媒体对象",
+    )
 }
 fn hex_field(value: &str, min: usize, max: usize) -> bool {
     (min..=max).contains(&value.len())
         && value.len().is_multiple_of(2)
         && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
-pub(super) fn from_item(item: &Node) -> AppResult<ForwardImage> {
+pub(super) fn from_item(item: &Node) -> AppResult<ForwardObject> {
+    transfer_from_item(item, 2, RECEIVED_MEDIA_MAX_BYTES)
+}
+pub(super) fn video_from_item(item: &Node) -> AppResult<ForwardObject> {
+    transfer_from_item(item, 4, RECEIVED_VIDEO_MAX_BYTES)
+}
+fn transfer_from_item(item: &Node, kind: u32, maximum: u64) -> AppResult<ForwardObject> {
     let value = |name| item.value(name).map_err(|_| invalid());
     let key = value("cdndataurl")?;
     let aes = value("cdndatakey")?;
     let hash = value("fullmd5")?;
     let size = value("datasize")?;
     if item.name != "dataitem"
-        || item.data_type != Some(2)
+        || item.data_type != Some(kind)
         || !hex_field(key, 2, 768)
         || !hex_field(aes, 32, 32)
         || !hex_field(hash, 32, 32)
@@ -58,10 +71,10 @@ pub(super) fn from_item(item: &Node) -> AppResult<ForwardImage> {
         return Err(invalid());
     }
     let declared_size = size.parse::<u64>().map_err(|_| invalid())?;
-    if !(1..=RECEIVED_MEDIA_MAX_BYTES).contains(&declared_size) {
+    if !(1..=maximum).contains(&declared_size) {
         return Err(invalid());
     }
-    Ok(ForwardImage {
+    Ok(ForwardObject {
         media: ReceivedImageDescriptor {
             file_key: Zeroizing::new(key.into()),
             aes_key: Zeroizing::new(aes.into()),
@@ -71,13 +84,13 @@ pub(super) fn from_item(item: &Node) -> AppResult<ForwardImage> {
     })
 }
 /// Zero-based dataitem index, identical to the displayed first 100 entries.
-pub fn image_descriptor(xml: &str, index: usize) -> AppResult<ForwardImage> {
+pub fn image_descriptor(xml: &str, index: usize) -> AppResult<ForwardObject> {
     super::record_tree::with_item(xml, &[index], |item| {
         from_item(item).map_err(|_| super::INVALID)
     })
     .map_err(|_| invalid())
 }
-impl ForwardImage {
+impl ForwardObject {
     /// Verify the exact original object before any image normalization.
     pub fn validate_bytes(&self, bytes: &[u8]) -> AppResult<()> {
         if bytes.len() as u64 != self.media.declared_size

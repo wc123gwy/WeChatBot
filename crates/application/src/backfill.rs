@@ -76,6 +76,10 @@ pub struct BackfillRow {
     pub message: LiveMessage,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author: Option<werc_domain::receive::MessageAuthor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mentions: Option<werc_domain::receive::MessageMentions>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<werc_domain::message_card::FileDisplay>,
 }
 #[derive(Serialize, Deserialize)]
 pub struct BackfillBatch {
@@ -657,6 +661,8 @@ impl Application {
                         username: hit.username.clone(),
                         message: hit.message.clone(),
                         author: None,
+                        mentions: None,
+                        file: None,
                     });
                 }
                 let ids = rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
@@ -746,7 +752,25 @@ impl Application {
             }
             // Raw XML may contain CDN credentials; public recovery feeds expose display data.
             for row in &mut batch.rows {
-                row.author = Some(werc_domain::receive::MessageAuthor::from_database(row.message.sender_username.as_deref()));
+                row.author = Some(werc_domain::receive::MessageAuthor::from_database(
+                    row.message.sender_username.as_deref(),
+                ));
+                row.mentions = Some(werc_domain::receive::MessageMentions::from_database(
+                    if werc_domain::live::is_group_account(&row.username) {
+                        row.message.at_user_list.as_deref()
+                    } else {
+                        None
+                    },
+                ));
+                row.file = row
+                    .message
+                    .message_type
+                    .parse::<u64>()
+                    .ok()
+                    .zip(row.message.metadata_body())
+                    .and_then(|(kind, xml)| {
+                        werc_domain::message_card::display_file(kind as u32, xml)
+                    });
                 row.message.metadata.zeroize();
                 row.message.metadata = None;
             }

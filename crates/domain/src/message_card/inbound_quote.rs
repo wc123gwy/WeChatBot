@@ -50,19 +50,7 @@ pub fn display_received(
     let route = payload.route.as_ref().filter(|route| {
         route.valid_for(&payload.sender_id) && route.conversation == payload.target_id
     });
-    // Strip only the known group framing, and never use its member as the
-    // referenced author: it belongs to the *current* reply.
-    let mut xml = body.trim_start();
-    if route.is_some_and(|r| is_group_account(&r.conversation)) && !xml.starts_with('<') {
-        if let Some((prefix, rest)) = xml.split_once(
-            ":
-",
-        ) && routed_identity(prefix)
-            && rest.starts_with('<')
-        {
-            xml = rest;
-        }
-    }
+    let xml = received_xml(payload).unwrap_or(body);
     let Ok(root) = document(xml) else {
         return (None, None);
     };
@@ -172,4 +160,26 @@ fn card_title(xml: &str) -> Option<String> {
         return None;
     }
     nonempty(app.value("title").ok()?).map(str::to_owned)
+}
+
+/// Only an authenticated group route allows removal of a transport prefix.
+pub fn received_xml(payload: &ReceivedTextPayload) -> Option<&str> {
+    let body = payload.message.metadata.as_deref()?;
+    let route = payload.route.as_ref().filter(|route| {
+        route.valid_for(&payload.sender_id) && route.conversation == payload.target_id
+    });
+    // Strip only the known group framing, and never use its member as the
+    // referenced author: it belongs to the *current* reply.
+    let mut xml = body.trim_start();
+    if route.is_some_and(|r| is_group_account(&r.conversation)) && !xml.starts_with('<') {
+        if let Some((prefix, rest)) = xml.split_once(
+            ":
+",
+        ) && routed_identity(prefix)
+            && rest.starts_with('<')
+        {
+            xml = rest;
+        }
+    }
+    Some(xml)
 }

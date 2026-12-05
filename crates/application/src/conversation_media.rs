@@ -99,7 +99,7 @@ fn kind(row: &LiveMessage) -> AppResult<ConversationMediaKind> {
             }
             Ok(Voice)
         }
-        43 => {
+        43 | 62 => {
             werc_domain::received_media::video_descriptor(&m)?;
             Ok(Video)
         }
@@ -267,22 +267,37 @@ impl Application {
             })
             .transpose()?;
         use werc_domain::message_card::forward_media::ForwardMedia;
-        let (forward, forward_file) = match nested_media {
-            Some(ForwardMedia::Image(image)) => (Some(image), None),
-            Some(ForwardMedia::File(file)) => (None, Some(file)),
-            None => (legacy_forward, None),
+        let (forward, forward_file, forward_video) = match nested_media {
+            Some(ForwardMedia::Image(image)) => (Some(image), None, None),
+            Some(ForwardMedia::File(file)) => (None, Some(file), None),
+            Some(ForwardMedia::Video(video)) => (None, None, Some(video)),
+            None => (legacy_forward, None, None),
         };
         let kind = if forward_file.is_some() {
             ConversationMediaKind::File
         } else if forward.is_some() {
             ConversationMediaKind::Image
+        } else if forward_video.is_some() {
+            ConversationMediaKind::Video
         } else {
             kind(&selected.row)?
+        };
+        let video_id = || {
+            let id = self.conversation_video_id(account, &selected)?;
+            if let Some(path) = forward_path {
+                self.send_digest(
+                    account,
+                    "conversation-forward-video-v1",
+                    &(&id, path, selected.row.metadata_body()),
+                )
+            } else {
+                Ok(id)
+            }
         };
         // Reopening the same selected video reuses its authenticated cache.
         // A missed UI reply must not cause another native download or conflict.
         if kind == ConversationMediaKind::Video && !temporary {
-            let id = self.conversation_video_id(account, &selected)?;
+            let id = video_id()?;
             if let Some((asset, proof)) = self.repository.received_video_info(account, &id)? {
                 if asset.account_id != account
                     || proof
@@ -412,9 +427,17 @@ impl Application {
                 )?)
             }
             ConversationMediaKind::Video => {
-                let d = werc_domain::received_media::video_descriptor(&m)?;
+                let d = match &forward_video {
+                    Some(video) => werc_domain::received_media::ReceivedVideoDescriptor {
+                        media: video.media.clone(),
+                    },
+                    None => werc_domain::received_media::video_descriptor(&m)?,
+                };
                 let bytes = self.provider.download_received_video(&context.0, &d)?;
                 lease.check()?;
+                if let Some(video) = &forward_video {
+                    video.validate_bytes(&bytes)?;
+                }
                 Protected::Video(self.encrypt_video_local(account, &bytes)?)
             }
         };
@@ -450,7 +473,7 @@ impl Application {
                             &uuid::Uuid::new_v4().to_string(),
                         )?
                     } else {
-                        self.conversation_video_id(account, &selected)?
+                        video_id()?
                     };
                     let proof =
                         self.send_digest(account, "conversation-video-link", &(&id, &p.asset))?;

@@ -98,7 +98,7 @@ fn release_page() -> AppResult<reqwest::Url> {
     https(RELEASE_PAGE)
 }
 
-pub(super) fn before_profile_access() -> std::io::Result<()> {
+pub(super) fn before_schema_commit() -> std::io::Result<()> {
     #[cfg(windows)]
     if let Some(directory) = portable::startup_directory()? {
         portable::startup_marker(&directory, "profile-access")?;
@@ -122,7 +122,9 @@ fn portable_update_notice(app: &tauri::AppHandle) -> Option<AppError> {
     let value = std::fs::read_to_string(&path).ok()?;
     let message = match value.trim() {
         "rollback" => "便携版更新未能启动，已恢复旧程序。",
-        "profile-access" => "更新未确认启动成功。已保留新旧程序和现有资料，请查看诊断信息。",
+        "profile-access" => {
+            "更新未确认启动成功，数据库可能已升级。已保留新旧程序、现有资料和结构升级前的一致备份；请先核对备份再恢复旧版。"
+        }
         _ => return None,
     };
     let _ = std::fs::remove_file(path);

@@ -129,6 +129,9 @@ impl SqliteRepository {
                 // Retained history is not a lifetime receive quota. The transaction
                 // must still succeed (including disk writes) before native ACK.
                 tx.execute("INSERT INTO received_texts(account_id,id,wrapped_key,nonce,ciphertext,content_digest) VALUES(?1,?2,?3,?4,?5,?6)",params![m.account_id,m.id,m.wrapped_key,m.nonce,m.ciphertext,m.content_digest]).map_err(|_|AppError::internal())?;
+                if data.resolve_author {
+                    tx.execute("INSERT INTO receive_author_pending(position,account_id,retry_at) VALUES(?1,?2,?3)",params![tx.last_insert_rowid(),m.account_id,Utc::now().timestamp()]).map_err(|_|AppError::internal())?;
+                }
                 inserted = true;
             }
         }
@@ -169,6 +172,51 @@ impl SqliteRepository {
         }
         tx.commit().map_err(|_| AppError::internal())?;
         Ok(inserted)
+    }
+    pub(crate) fn finish_receive_author_store(
+        &self,
+        account: &str,
+        position: i64,
+        revision: i64,
+        retry_at: Option<i64>,
+        author: Option<&ProtectedReceivedText>,
+    ) -> AppResult<()> {
+        let mut c = self.connection()?;
+        let tx = c
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|_| AppError::internal())?;
+        crate::current_store::require_current(&tx, account)?;
+        let active: bool = tx
+            .query_row(
+                "SELECT revision=?1 FROM current_connection WHERE singleton=1",
+                [revision],
+                |r| r.get(0),
+            )
+            .map_err(|_| AppError::internal())?;
+        if !active {
+            return Err(AppError::new(
+                "RECEIVE_CONTEXT_CHANGED",
+                "作者核验期间连接已变化",
+            ));
+        }
+        if let Some(retry_at) = retry_at {
+            tx.execute("UPDATE receive_author_pending SET retry_at=?3,attempts=attempts+1 WHERE account_id=?1 AND position=?2",params![account,position,retry_at]).map_err(|_| AppError::internal())?;
+        } else {
+            let removed = tx
+                .execute(
+                    "DELETE FROM receive_author_pending WHERE account_id=?1 AND position=?2",
+                    params![account, position],
+                )
+                .map_err(|_| AppError::internal())?;
+            if let Some(author) = author.filter(|_| removed == 1) {
+                let changed = tx.execute("UPDATE received_texts SET wrapped_key=?5,nonce=?6,ciphertext=?7 WHERE account_id=?1 AND position=?2 AND id=?3 AND content_digest=?4",params![account,position,author.id,author.content_digest,author.wrapped_key,author.nonce,author.ciphertext]).map_err(|_|AppError::internal())?;
+                if changed != 1 {
+                    return Err(AppError::internal());
+                }
+                tx.execute("INSERT INTO events(account_id,event_type,occurred_at,payload) VALUES(?1,'receive.author_updated',?2,?3)",params![account,Utc::now().to_rfc3339(),serde_json::json!({"position":position}).to_string()]).map_err(|_|AppError::internal())?;
+            }
+        }
+        tx.commit().map_err(|_| AppError::internal())
     }
     pub(crate) fn received_text_by_id_store(
         &self,
