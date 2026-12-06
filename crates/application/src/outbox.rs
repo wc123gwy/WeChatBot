@@ -1023,7 +1023,7 @@ impl Application {
             }
             if let Some(source) = payload.quote.as_ref().filter(|source| source.position.is_some())
             {
-                self.verify_group_quote_source(
+                self.verify_observed_quote_source(
                     account,
                     &current.target_id,
                     source,

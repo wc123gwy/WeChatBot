@@ -7,13 +7,17 @@ static std::unique_ptr<QuoteStage> quote_stage;
 static bool quote_binding(const WercPacket& a,const WercPacket& b) {
     return mention_binding_matches(a,b)&&a.message_id==b.message_id&&a.dropped==b.dropped&&a.receipt==b.receipt;
 }
+static constexpr uint32_t private_quote_card_source=(57u<<16)|49u;
+static uint32_t quote_source_base_type(uint32_t wire_type) {
+    return wire_type==private_quote_card_source?49u:wire_type;
+}
 static bool quote_source_type_valid(const WercPacket& p) {
     if(p.receipt==1)return true;
     const auto target=std::string_view(p.target,strnlen_s(p.target,sizeof(p.target)));
     const bool group=(target.size()>9&&target.substr(target.size()-9)=="@chatroom")||
                      (target.size()>12&&target.substr(target.size()-12)=="@im.chatroom");
-    return group&&
-           (p.receipt==3||p.receipt==47||p.receipt==49);
+    if(group)return p.receipt==3||p.receipt==47||p.receipt==49;
+    return p.receipt==private_quote_card_source;
 }
 struct QuoteLease {
     WercPacket packet; size_t index; char source_hash[65]{},body[10001]{};
@@ -91,7 +95,7 @@ static void quote_on_task(const QuoteLease* lease,SendLease* send) {
         reinterpret_cast<Describe>(core_address(core_base,0xa58dd0))(content,source);source_ready=true;
         stage=83;
         if(*reinterpret_cast<uintptr_t*>(source)!=core_address(core_base,0x8d9e9a8)||
-           *reinterpret_cast<uint32_t*>(source+8)!=p.receipt||
+           *reinterpret_cast<uint32_t*>(source+8)!=quote_source_base_type(p.receipt)||
            *reinterpret_cast<uint64_t*>(source+0xb8)!=p.message_id||
            !native_text_equals(reinterpret_cast<SmallString*>(source+0x70),p.target))__leave;
         stage=84;

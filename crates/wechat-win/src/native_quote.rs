@@ -1,4 +1,9 @@
 use super::*;
+use werc_domain::{live::is_group_account, outbox::QUOTE_CARD_TYPE};
+
+// Bridge wire value for a private 49/57 source. Group sources still send the base type.
+const PRIVATE_QUOTE_CARD_SOURCE: u32 = (57 << 16) | 49;
+
 impl NativeFileHelperProvider {
     pub(super) fn dispatch_quote(
         &self,
@@ -43,7 +48,13 @@ impl NativeFileHelperProvider {
                 .map_err(|_| error("NATIVE_QUOTE_INVALID"))?,
         );
         packet.put32(1500, s.text.len() as u32);
-        packet.put32(1492, source.native_type as u32);
+        let wire_type =
+            if source.native_type == QUOTE_CARD_TYPE && !is_group_account(&s.context.target_id) {
+                PRIVATE_QUOTE_CARD_SOURCE
+            } else {
+                source.native_type as u32
+            };
+        packet.put32(1492, wire_type);
         let finish = packet.copy(if probe { 46 } else { 47 });
         channel.exchange(packet)?;
         for (i, bytes) in s.text.as_bytes().chunks(1024).enumerate() {
@@ -114,6 +125,42 @@ impl NativeFileHelperProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn private_quote_card_wire_binds_subtype_and_exact_card_id() {
+        let p = owned_script_provider(
+            r#"$i=[Console]::OpenStandardInput();$o=[Console]::OpenStandardOutput();$p=New-Object byte[] 1528;while($true){$n=0;while($n -lt 1528){$r=$i.Read($p,$n,1528-$n);if(!$r){exit};$n+=$r};$op=[BitConverter]::ToUInt32($p,8);$err=0;if($op -in @(45,47,48)){if([BitConverter]::ToUInt32($p,1492) -ne ((57 -shl 16) -bor 49) -or [BitConverter]::ToUInt64($p,1520) -ne [uint64]9007199254740993){$err=13};if($op -eq 47){[Array]::Copy([BitConverter]::GetBytes([uint32]2),0,$p,1492,4)}};if($op -in @(3,39,43)){$err=13};[Array]::Copy([BitConverter]::GetBytes([uint32]$err),0,$p,12,4);$o.Write($p,0,1528);$o.Flush()}"#,
+        );
+        let context = p.resolve_send_context("owned", "filehelper").unwrap();
+        let source = QuoteSource {
+            server_id: "9007199254740993".into(),
+            text: String::new(),
+            sha256: hex::encode(Sha256::digest(b"")),
+            position: Some(17),
+            native_type: QUOTE_CARD_TYPE,
+        };
+        let hash = "a".repeat(64);
+        let deadline = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+            + 60;
+        let receipt = p
+            .submit_quote(QuoteSubmission {
+                submission: TextSubmission {
+                    outbox_id: "owned-private-card",
+                    attempt_id: "owned-private-card-attempt",
+                    request_digest: &hash,
+                    context_digest: &hash,
+                    context: &context,
+                    text: "owned reply",
+                    deadline_unix: deadline,
+                },
+                source: &source,
+            })
+            .unwrap();
+        assert_eq!(receipt.evidence, SendEvidence::NativeQueued);
+    }
+
     #[test]
     fn quote_protocol_binds_source_reply_and_full_64bit_id_without_plain_fallback() {
         let p = owned_script_provider(

@@ -3,7 +3,7 @@ use crate::{Application, conversation_media::ConversationMediaSelection};
 use sha2::{Digest, Sha256};
 use werc_domain::{
     AppError, AppResult, Principal,
-    live::{LiveConversationSelection, LiveMessageQuery, is_group_account},
+    live::{LiveConversationSelection, LiveMessageQuery, is_group_account, is_private_account},
     message_card::app_subtype,
     outbox::*,
 };
@@ -95,7 +95,7 @@ impl Application {
         let unsupported = || {
             AppError::new(
                 "QUOTE_SOURCE_TYPE_UNSUPPORTED",
-                "仅支持普通文字和群聊的原生图片、自定义表情、引用、应用分享及链接卡片",
+                "支持普通文字、私聊引用卡片，以及群聊的图片、自定义表情、引用、应用分享和链接卡片",
             )
         };
         let (native_type, original) = match (group, row.message_type, row.app_subtype) {
@@ -103,6 +103,9 @@ impl Application {
                 1,
                 observed_quote_body(&route.conversation, &payload.message.text),
             ),
+            (false, 49, Some(57)) if is_private_account(&route.conversation) => {
+                (QUOTE_CARD_TYPE, "")
+            }
             (true, kind @ (3 | 47), _) => (u64::from(kind), ""),
             (true, 49, Some(subtype)) => {
                 (quote_app_message_type(subtype).ok_or_else(unsupported)?, "")
@@ -117,7 +120,7 @@ impl Application {
         }
         let mut source = make_source(server_id, original);
         source.native_type = native_type;
-        source.position = group.then_some(position);
+        source.position = (group || native_type == QUOTE_CARD_TYPE).then_some(position);
         if !source.valid() {
             return Err(source_identity_mismatch());
         }
@@ -134,8 +137,13 @@ impl Application {
         )? {
             return Ok(existing);
         }
-        if group {
-            self.verify_group_quote_source(account, &input.username, &source, &login.0.sender_id)?;
+        if source.position.is_some() {
+            self.verify_observed_quote_source(
+                account,
+                &input.username,
+                &source,
+                &login.0.sender_id,
+            )?;
         }
         self.prepare_client_target_if_needed(p, account, &input.username)?;
         let (context, revision) = self.checked_send_context(account, &input.username)?;
@@ -159,7 +167,7 @@ impl Application {
         self.finish_client_send(p, draft)
     }
 
-    pub(crate) fn verify_group_quote_source(
+    pub(crate) fn verify_observed_quote_source(
         &self,
         account: &str,
         conversation: &str,
@@ -262,6 +270,11 @@ impl Application {
         if !query.matches(&row)
             || kind != source.native_type
             || row.sender_username.as_deref() == Some(login)
+            || (!is_group_account(conversation)
+                && row
+                    .sender_username
+                    .as_deref()
+                    .is_some_and(|sender| sender != conversation))
             || (kind == 1
                 && !row.text.as_deref().is_some_and(|text| {
                     text == source.text || observed_quote_body(conversation, text) == source.text

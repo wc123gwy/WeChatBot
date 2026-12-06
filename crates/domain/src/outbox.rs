@@ -268,7 +268,7 @@ pub struct QuoteSource {
 }
 pub const QUOTE_CARD_TYPE: u64 = (57 << 32) | 49;
 
-/// App-message subtypes supported as authenticated group quote sources.
+/// App-message subtypes supported as authenticated quote sources in group chats.
 pub fn quote_app_message_type(subtype: u32) -> Option<u64> {
     match subtype {
         3 | 4 | 5 | 33 | 36 => Some((u64::from(subtype) << 32) | 49),

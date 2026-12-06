@@ -69,7 +69,7 @@ struct Reader {
     recipients: Mutex<Vec<String>>,
     quote_calls: AtomicUsize,
     quote_source_ids: Mutex<Vec<String>>,
-    quote_source_rows: Mutex<Vec<LiveMessage>>,
+    quote_source_rows: Mutex<std::collections::BTreeMap<String, Vec<LiveMessage>>>,
     recipient_lease_epochs: AtomicBool,
     plain_send_calls: AtomicUsize,
     quote_submit_pause: Mutex<Option<QuoteSubmitPause>>,
@@ -1176,12 +1176,12 @@ impl CapabilityProvider for Reader {
         cancel: &AtomicBool,
     ) -> AppResult<LiveWindow> {
         assert!(selection.valid());
-        if selection.username == "owned-group@chatroom"
-            && let Some(query) = selection.query.as_ref().filter(|q| q.server_id.is_some())
+        if let Some(query) = selection.query.as_ref().filter(|q| q.server_id.is_some())
+            && let Some(rows) = self.quote_source_rows.lock().unwrap().get(&selection.username)
         {
             return Ok(LiveWindow {
                 schema_version: 2,
-                rows: self.quote_source_rows.lock().unwrap().iter().filter(|row| query.matches(row)).cloned().collect(),
+                rows: rows.iter().filter(|row| query.matches(row)).cloned().collect(),
                 has_older: false,
                 read_only: true,
                 readonly_shm: true,
@@ -2266,7 +2266,7 @@ impl Fixture {
             recipients: Mutex::new(Vec::new()),
             quote_calls: AtomicUsize::new(0),
             quote_source_ids: Mutex::new(Vec::new()),
-            quote_source_rows: Mutex::new(Vec::new()),
+            quote_source_rows: Mutex::new(Default::default()),
             recipient_lease_epochs: AtomicBool::new(false),
             plain_send_calls: AtomicUsize::new(0),
             quote_submit_pause: Mutex::new(None),

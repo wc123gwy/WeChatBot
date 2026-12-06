@@ -175,8 +175,24 @@ struct Session {
         if(existing && _wcsicmp(prior.szExePath,dll.c_str())) return ERROR_ALREADY_EXISTS;
         auto image=LoadLibraryExW(dll.c_str(),nullptr,DONT_RESOLVE_DLL_REFERENCES);
         if(!image) return ERROR_BAD_EXE_FORMAT;
-        const auto call_offset=export_rva(image,"WercCall"),join_offset=export_rva(image,"WercJoin");FreeLibrary(image);
+        const auto call_offset=export_rva(image,"WercCall"),join_offset=export_rva(image,"WercJoin");
+        bool matching_exports=true;
+        if(existing && call_offset && join_offset) {
+            // A portable update can replace the file at the same path while the
+            // prior bridge is still mapped. Check before calling either export.
+            for(const auto offset:{call_offset,join_offset}) {
+                unsigned char loaded[32]{};SIZE_T size=0;
+                if(offset>prior.modBaseSize || sizeof(loaded)>prior.modBaseSize-offset ||
+                   !ReadProcessMemory(process,prior.modBaseAddr+offset,loaded,sizeof(loaded),&size) ||
+                   size!=sizeof(loaded) ||
+                   std::memcmp(reinterpret_cast<const unsigned char*>(image)+offset,loaded,sizeof(loaded))) {
+                    matching_exports=false;break;
+                }
+            }
+        }
+        FreeLibrary(image);
         if(!call_offset || !join_offset) return ERROR_PROC_NOT_FOUND;
+        if(!matching_exports) return ERROR_ALREADY_EXISTS;
         if(existing) {
             base=reinterpret_cast<uintptr_t>(prior.modBaseAddr);call=base+call_offset;join=base+join_offset;retained=true;
             memory=VirtualAllocEx(process,nullptr,sizeof(WercPacket),MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "WeRC Native API",
-    "version": "1.2.13",
+    "version": "1.2.14",
     "description": "Windows 微信消息与资料接口。HTTP 和 MCP 共用同一核心；发送结果以任务状态为准，历史补读受本机数据限制。"
   },
   "servers": [
@@ -4218,7 +4218,7 @@
       "post": {
         "operationId": "sendQuote",
         "summary": "原生引用回复",
-        "description": "position 支持原生观测的普通文字及群聊中的原生图片（3）、自定义表情（47）、引用卡片（49/57）、应用分享卡片 app_share（49/3、49/4、49/33、49/36）和网页链接卡片 link（49/5）。selection 支持普通文字。核对账号、会话、位置及消息自身 ID，群聊需唯一匹配。需要 messages:send、messages:read、operations:create；具有 messages:execute 时自动排队。queued 仅表示入队。",
+        "description": "position 支持原生观测的普通文字、私聊引用卡片（49/57），以及群聊的原生图片（3）、自定义表情（47）、引用卡片（49/57）、应用分享卡片 app_share（49/3、49/4、49/33、49/36）和网页链接卡片 link（49/5）。selection 支持普通文字。核对账号、会话、位置及消息自身 ID。群聊来源及私聊引用卡片需唯一匹配当前账号的消息库。需要 messages:send、messages:read、operations:create；具有 messages:execute 时自动排队。queued 仅表示入队。",
         "security": [
           {
             "bearerAuth": []

@@ -54,9 +54,9 @@ members为1至8个不同的精确账号，不接受昵称或@所有人。客户�
 {"account_id":"acct_example","message":{"username":"example_group@chatroom","position":4821,"server_id":"9007199254741999","text":"收到，谢谢。","idempotency_key":"quote-example-request-01"}}
 ```
 
-`account_id` 使用 `payload.account_id`，`username` 使用 `payload.route.conversation`。位置方式支持已认证的私聊和群聊普通文字，以及群聊中的原生图片（3）、自定义表情（47）、引用卡片（49/57）、应用分享卡片 `app_share`（49/3、49/4、49/33、49/36）和网页链接卡片 `link`（49/5）。非文字来源必须提供 `server_id`，逐字符匹配 `payload.message.native_message_id`。请保留原始十进制字符串精度。卡片填自己的 ID，卡片内部引用的消息另见 `quote.target.server_id`。`position` 和 `selection` 只能选择一个。
+`account_id` 使用 `payload.account_id`，`username` 使用 `payload.route.conversation`。位置方式支持已认证的私聊和群聊普通文字、私聊中的引用卡片（49/57，自 WeRC v1.2.14 起），以及群聊中的原生图片（3）、自定义表情（47）、引用卡片（49/57）、应用分享卡片 `app_share`（49/3、49/4、49/33、49/36）和网页链接卡片 `link`（49/5）。非文字来源必须提供 `server_id`，逐字符匹配 `payload.message.native_message_id`。请保留原始十进制字符串精度。卡片填自己的 ID，卡片内部引用的消息另见 `quote.target.server_id`。`position` 和 `selection` 只能选择一个。
 
-群聊来源必须在当前账号的本地微信消息库里唯一匹配。位置不存在或原消息不可用返回 `404 QUOTE_SOURCE_NOT_FOUND`。账号、会话或消息 ID 不符返回 `409 QUOTE_SOURCE_IDENTITY_MISMATCH`，多条匹配返回 `409 QUOTE_SOURCE_CONFLICT`，类型不支持返回 `422 QUOTE_SOURCE_TYPE_UNSUPPORTED`。令牌无账号访问权限返回 403。若当前账号的消息库尚无法核验，返回 `503 QUOTE_SOURCE_UNVERIFIED`。核验失败不会改发普通文字。已有任务的后台核验错误可从 `error_code` 读取。
+群聊来源及私聊引用卡片必须在当前账号的本地微信消息库里唯一匹配。位置不存在或原消息不可用返回 `404 QUOTE_SOURCE_NOT_FOUND`。账号、会话或消息 ID 不符返回 `409 QUOTE_SOURCE_IDENTITY_MISMATCH`，多条匹配返回 `409 QUOTE_SOURCE_CONFLICT`，类型不支持返回 `422 QUOTE_SOURCE_TYPE_UNSUPPORTED`。令牌无账号访问权限返回 403。若当前账号的消息库尚无法核验，返回 `503 QUOTE_SOURCE_UNVERIFIED`。核验失败不会改发普通文字。已有任务的后台核验错误可从 `error_code` 读取。
 
 两种引用方式均需要 `messages:send`、`messages:read`、`operations:create`，`messages:execute` 决定是否自动排队。`queued` 只表示入队。是否送达请以接收端为准。重试使用同一幂等键。
 

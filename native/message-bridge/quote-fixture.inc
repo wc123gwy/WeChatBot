@@ -8,6 +8,14 @@
     qp.message_id=123;check(quote_dispatch(qp)==0&&!live_tasks,"quote source stage does not schedule");
     auto media_quote=qp;media_quote.receipt=3;
     check(!quote_source_type_valid(media_quote),"private media source rejected");
+    media_quote.receipt=49;
+    check(!quote_source_type_valid(media_quote),"private untyped app source rejected");
+    media_quote.receipt=(5u<<16)|49u;
+    check(!quote_source_type_valid(media_quote),"private link source rejected");
+    media_quote.receipt=private_quote_card_source;
+    check(quote_source_type_valid(media_quote)&&quote_source_base_type(media_quote.receipt)==49,
+          "private 49/57 card accepted with matching descriptor type");
+    check(quote_dispatch(media_quote)==ERROR_INVALID_DATA&&!live_tasks,"private card cannot replace a staged text source");
     strcpy_s(media_quote.target,"owned-room@chatroom");
     for(auto kind:{3u,47u,49u}){media_quote.receipt=kind;check(quote_source_type_valid(media_quote),"group media source allowed");}
     media_quote.receipt=43;check(!quote_source_type_valid(media_quote),"unsupported source type rejected");

@@ -105,7 +105,7 @@ fn client_quote_authenticates_source_queues_once_and_retries_after_view_clear() 
 }
 
 #[tokio::test]
-async fn native_position_quotes_bind_the_exact_group_source_and_reject_ambiguity() {
+async fn native_position_quotes_bind_exact_group_and_private_sources() {
     use axum::{
         body::Body,
         http::{Request, StatusCode},
@@ -163,6 +163,7 @@ async fn native_position_quotes_bind_the_exact_group_source_and_reject_ambiguity
         }
     };
     let quote_xml = "<msg><appmsg><type>57</type><title>owned card</title><refermsg><type>1</type><svrid>9007199254741999</svrid><fromusr>owned-group@chatroom</fromusr><chatusr>group-member</chatusr><content>exact group text</content></refermsg></appmsg></msg>";
+    let private_quote_xml = "<msg><appmsg><type>57</type><title>owned private quote card</title><refermsg><type>1</type><svrid>9007199254741997</svrid><fromusr>owned-friend</fromusr><chatusr>owned-friend</chatusr><content>exact private text</content></refermsg></appmsg></msg>";
     let share_xml = "<msg><appmsg><type>4</type><title>Test video share</title><url>https://example.test/video</url><sourcedisplayname>Test video app</sourcedisplayname></appmsg></msg>";
     let link_xml = "<msg><appmsg><type>5</type><title>Test link</title><url>https://example.test/page</url></appmsg></msg>";
     let file_xml = "<msg><appmsg><type>6</type><title>Test file.txt</title></appmsg></msg>";
@@ -175,12 +176,14 @@ async fn native_position_quotes_bind_the_exact_group_source_and_reject_ambiguity
         let metadata = app
             .map(|(xml, _)| xml.into())
             .or_else(|| (message_type != 1).then(|| "<owned/>".into()));
-        if target == group && !outgoing && server_id != "0" {
+        if !outgoing && server_id != "0" && (target == group || message_type == 49) {
             let message_type = app.map_or(u64::from(message_type), |(_, stored_type)| stored_type);
             f.reader
                 .quote_source_rows
                 .lock()
                 .unwrap()
+                .entry(target.into())
+                .or_default()
                 .push(LiveMessage {
                     local_id: sequence.to_string(),
                     server_id: Some(server_id.into()),
@@ -188,7 +191,14 @@ async fn native_position_quotes_bind_the_exact_group_source_and_reject_ambiguity
                     message_type: message_type.to_string(),
                     text: (message_type == 1).then(|| "quoted-literal:\nexact group text".into()),
                     metadata: metadata.clone(),
-                    sender_username: Some("group-member".into()),
+                    sender_username: Some(
+                        if target == group {
+                            "group-member"
+                        } else {
+                            target
+                        }
+                        .into(),
+                    ),
                     at_user_list: None,
                     content_status: "text".into(),
                 });
@@ -278,6 +288,15 @@ async fn native_position_quotes_bind_the_exact_group_source_and_reject_ambiguity
         49,
         Some((file_xml, 49)),
     );
+    let private_card_server = "9007199254742010";
+    let private_card = observe(
+        14,
+        private_card_server,
+        private,
+        false,
+        49,
+        Some((private_quote_xml, 49)),
+    );
     let msg = |target: &str, position, key: &str| json!({"username":target,"position":position,"text":"owned reply","idempotency_key":key});
     let key = "owned-observed-quote-private";
     let (status, response) = request(&f.account, msg(private, private_pos, key)).await;
@@ -350,7 +369,7 @@ async fn native_position_quotes_bind_the_exact_group_source_and_reject_ambiguity
         (group, share, StatusCode::BAD_REQUEST, "INVALID_ARGUMENT"),
         (
             group,
-            unsupported + 1,
+            private_card + 1,
             StatusCode::NOT_FOUND,
             "QUOTE_SOURCE_NOT_FOUND",
         ),
@@ -436,12 +455,94 @@ async fn native_position_quotes_bind_the_exact_group_source_and_reject_ambiguity
             SendState::Unknown
         );
     }
+    let observed = f
+        .app
+        .locate_received_message_local(&f.account, private, private_card_server)
+        .unwrap();
+    assert_eq!(observed.position, private_card);
+    assert_eq!(
+        observed.payload.message.native_message_id,
+        private_card_server
+    );
+    assert_eq!(observed.app_subtype, Some(57));
+    let nested_id = observed
+        .quote
+        .as_ref()
+        .unwrap()
+        .target
+        .server_id
+        .as_deref()
+        .unwrap();
+    assert_eq!(nested_id, "9007199254741997");
+
+    let private_request = |target, position, server_id: &str| {
+        let mut input = msg(target, position, "owned-observed-private-card");
+        input["server_id"] = json!(server_id);
+        input
+    };
+    let before_rejections = f.repo.sends(&f.account).unwrap().len();
+    for (input, expected, code) in [
+        (
+            private_request(group, private_card, private_card_server),
+            StatusCode::CONFLICT,
+            "QUOTE_SOURCE_IDENTITY_MISMATCH",
+        ),
+        (
+            private_request(private, private_pos, private_card_server),
+            StatusCode::CONFLICT,
+            "QUOTE_SOURCE_IDENTITY_MISMATCH",
+        ),
+        (
+            private_request(private, private_card + 1, private_card_server),
+            StatusCode::NOT_FOUND,
+            "QUOTE_SOURCE_NOT_FOUND",
+        ),
+        (
+            private_request(private, private_card, "9007199254742011"),
+            StatusCode::CONFLICT,
+            "QUOTE_SOURCE_IDENTITY_MISMATCH",
+        ),
+        (
+            private_request(private, private_card, nested_id),
+            StatusCode::CONFLICT,
+            "QUOTE_SOURCE_IDENTITY_MISMATCH",
+        ),
+        (
+            msg(private, private_card, "owned-observed-private-card"),
+            StatusCode::BAD_REQUEST,
+            "INVALID_ARGUMENT",
+        ),
+    ] {
+        let (status, response) = request(&f.account, input).await;
+        assert_eq!(status, expected, "{response}");
+        assert_eq!(response["error"]["code"], code);
+    }
+    assert_eq!(f.repo.sends(&f.account).unwrap().len(), before_rejections);
+
+    let input = private_request(private, private_card, private_card_server);
+    let (status, result) = request(&f.account, input.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["data"]["state"], "queued");
+    let id = result["data"]["metadata"]["id"].as_str().unwrap();
+    let preview = f.app.send_preview_local(&f.account, id).unwrap();
+    let source = preview.payload.quote.as_ref().unwrap();
+    assert_eq!(source.position, Some(private_card));
+    assert_eq!(source.native_type, QUOTE_CARD_TYPE);
+    assert_eq!(source.server_id, private_card_server);
+    let (_, replay) = request(&f.account, input).await;
+    assert_eq!(replay["data"]["metadata"]["id"], id);
+    assert_eq!(
+        f.app.execute_send_local(&f.account, id).unwrap().state,
+        SendState::Unknown
+    );
+
     let mut input = msg(group, media, "owned-observed-quote-duplicate");
     input["server_id"] = json!("9007199254742001");
     let first = request(&f.account, input.clone()).await.1;
     let id = first["data"]["metadata"]["id"].as_str().unwrap();
     {
-        let mut rows = f.reader.quote_source_rows.lock().unwrap();
+        let mut by_conversation = f.reader.quote_source_rows.lock().unwrap();
+        let rows = by_conversation.get_mut(group).unwrap();
         let mut duplicate = rows
             .iter()
             .find(|r| r.server_id.as_deref() == Some("9007199254742001"))
@@ -469,7 +570,8 @@ async fn native_position_quotes_bind_the_exact_group_source_and_reject_ambiguity
             "9007199254742003",
             "9007199254742004",
             "9007199254742005",
-            "9007199254742006"
+            "9007199254742006",
+            private_card_server
         ]
     );
     assert_eq!(f.reader.plain_send_calls.load(Ordering::SeqCst), 0);
