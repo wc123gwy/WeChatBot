@@ -1,14 +1,12 @@
-# WeRC v1.2.10
+# WeRC v1.2.11
 
 适用于 Windows 10 1903 及以上 / Windows 11 x64。首次运行按全屏引导连接微信，可选授权 Bot；应用密码默认关闭。支持消息收发、资料浏览与导出、离线归档、语音转写及 HTTP / MCP 接入。
 
 ## 本版更新 / What's new
 
-- 群聊可按原生观测位置引用图片、自定义表情与引用卡片，发送前核对完整消息 ID。 / Reply to group images, custom stickers, and quoted messages by observation position and exact message ID.
-- 原生消息可按完整服务器 ID 精确回查；群消息增加可信 `@` 成员及来源，文件增加名称、大小和扩展名。 / Look up native observations by exact server ID, with verified group mentions and structured attachment fields.
-- 支持会话短视频和合并转发内的图片、视频、附件读取。 / Read short chat videos and supported images, videos, and attachments in nested forwarded records.
-- 群作者和 `@` 后台补齐，不阻塞收信、不重复投递；回执查询不再阻塞后续发送。 / Group metadata enriches in the background; receipt lookups no longer block later sends.
-- 修复归档原文识别、API 自动恢复与便携版更新回退。 / Fixed archive identity checks, automatic API restoration, and portable update rollback.
+- 修复旧消息数据库登记导致回执查询中断的问题。 / Fixed receipt lookups interrupted by obsolete message database registrations.
+- 群聊回复引用图片、自定义表情和引用卡片时，按消息类型和完整 ID 核对回执。 / Receipt lookups verify the type and full ID of quoted group images, custom stickers, and quote cards.
+- 不同发送任务的本地回执可并行查询。仅取得原生入队证据时，任务保留未知状态和原发送尝试。 / Local receipt lookups can run concurrently for different tasks. Native queue evidence alone leaves delivery unknown and preserves the original attempt.
 
 ## 兼容与使用限制
 

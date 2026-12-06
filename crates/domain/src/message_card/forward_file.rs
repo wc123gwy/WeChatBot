@@ -81,7 +81,7 @@ mod tests {
         )
     }
     #[test]
-    fn nested_selection_checks_exact_content_and_never_serializes_file_name_or_digest() {
+    fn nested_selection_checks_exact_content_and_displays_file_fields_without_digest() {
         let escaped = record(&file())
             .replace('&', "&amp;")
             .replace('<', "&lt;")
@@ -101,10 +101,15 @@ mod tests {
             for path in [&[][..], &[1][..], &[0, 0][..], &[1, 1][..], &[100][..]] {
                 assert!(descriptor(&body, path).is_err());
             }
-            let public = serde_json::to_string(&super::super::parse(&body).unwrap()).unwrap();
-            assert!(public.contains("\"file_available\":true"));
-            assert!(!public.contains("自动化测试.txt"));
-            assert!(!public.contains("900150"));
+            let public = serde_json::to_value(super::super::parse(&body).unwrap()).unwrap();
+            let entries = &public["entries"];
+            for entry in [&entries[0], &entries[1]["nested"]["entries"][0]] {
+                assert_eq!(entry["file_available"], true);
+                assert_eq!(entry["file"], serde_json::json!({
+                    "name": "自动化测试.txt", "size_bytes": 3, "extension": "txt"
+                }));
+            }
+            assert!(!public.to_string().contains("900150"));
         }
     }
     #[test]

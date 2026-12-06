@@ -2,6 +2,7 @@
 //! This path only reads existing rows; it cannot submit or renew a send approval.
 use crate::Application;
 use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, path::Path};
 use werc_domain::{AppError, AppResult, library::DocumentConnection, live::*, outbox::*};
 
 use crate::backfill::BoundSource;
@@ -79,6 +80,7 @@ fn verify_row(
             xml,
             &payload.text,
             &quote.server_id,
+            quote.native_type,
             &quote.text,
         )
         .map_err(|_| mismatch())?
@@ -99,6 +101,45 @@ fn verify_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn group_quote_receipt_requires_the_card_own_id_and_original_outgoing_row() {
+        let payload: TextSendPayload = serde_json::from_value(serde_json::json!({
+            "context": {"sender_id":"owned", "target_id":"owned@chatroom", "target_display_name":"owned group",
+                "identity_verified":true, "target_verified":true, "epoch":"owned", "installation_sha256":"owned",
+                "adapter_sha256":"owned", "execution_mode":"native"},
+            "text":"owned reply", "quote":{"server_id":"9007199254740993", "text":"", "sha256":"owned", "native_type":QUOTE_CARD_TYPE}
+        })).unwrap();
+        let identity = NativeMessageIdentity {
+            local_id: 487,
+            timestamp: 1700000000,
+            message_type: QUOTE_CARD_TYPE,
+        };
+        let xml = "<msg><appmsg><type>57</type><title>owned reply</title><refermsg><type>49</type><svrid>9007199254740993</svrid><content><![CDATA[<refermsg><svrid>9007199254740992</svrid></refermsg>]]></content></refermsg></appmsg></msg>";
+        let mut row = LiveMessage {
+            local_id: "487".into(),
+            timestamp: identity.timestamp,
+            server_id: Some("9007199254740994".into()),
+            message_type: QUOTE_CARD_TYPE.to_string(),
+            text: None,
+            metadata: Some(format!("owned:\n{xml}")),
+            content_status: "metadata".into(),
+            sender_username: Some("owned".into()),
+            at_user_list: None,
+        };
+        assert_eq!(
+            verify_row(&identity, &payload, &row).unwrap().as_deref(),
+            Some("9007199254740994")
+        );
+        row.metadata = Some(xml.replace(
+            "<svrid>9007199254740993</svrid>",
+            "<svrid>9007199254740992</svrid>",
+        ));
+        assert_eq!(
+            verify_row(&identity, &payload, &row).unwrap_err().code,
+            "RECEIPT_MISMATCH"
+        );
+    }
 
     #[test]
     fn mention_receipt_requires_the_submitted_members_even_when_text_and_id_match() {
@@ -184,23 +225,22 @@ impl Application {
         }))
     }
     /// Called only while the original submission context is still authenticated.
-    /// Persist the identity before attempting any source read so a temporary read
-    /// failure does not lose the ability to reconcile after reconnecting.
+    /// Return true when the original identity was newly pinned to enrolled sources.
     pub(crate) fn remember_exact_receipt(
         &self,
         status: &SendStatus,
         payload: &TextSendPayload,
         receipt: &SendReceipt,
-    ) -> AppResult<()> {
+    ) -> AppResult<bool> {
         if message_type(payload).is_none() {
-            return Ok(());
+            return Ok(false);
         }
         let Some(identity) = receipt
             .provider_reference
             .as_deref()
             .and_then(NativeMessageIdentity::parse)
         else {
-            return Ok(());
+            return Ok(false);
         };
         if message_type(payload) != Some(identity.message_type) {
             return Err(mismatch());
@@ -216,21 +256,57 @@ impl Application {
                 {
                     return Err(mismatch());
                 }
-                return Ok(());
+                return Ok(false);
             }
             Err(e) if e.code == "NOT_FOUND" => 1,
             Err(e) => return Err(e),
         };
-        let sources = self.enrolled_message_sources(account, &payload.context.sender_id)?;
-        if sources.is_empty() {
-            return Ok(());
+        let lease = self.source_lease(&format!("receipt-pin-{}", uuid::Uuid::new_v4()))?;
+        let _history = self.history_guard.read(|| lease.check())?;
+        let current = self.checked_send_context(account, "filehelper")?;
+        if current.1 != status.metadata.connection_revision
+            || current.0.sender_id != payload.context.sender_id
+            || current.0.epoch != payload.context.epoch
+            || current.0.installation_sha256 != payload.context.installation_sha256
+            || current.0.adapter_sha256 != payload.context.adapter_sha256
+            || current.0.execution_mode != SendExecutionMode::Native
+        {
+            return Err(AppError::new(
+                "CONNECTION_CHANGED",
+                "回执来源与原提交连接不符",
+            ));
         }
-        // Do not freeze a changed file identity into a cross-connection proof.
-        for source in &sources {
-            let (_, salt, fingerprint) = self.live_read_binding(account, &source.database)?;
-            if salt != source.salt || fingerprint != source.fingerprint {
-                return Err(AppError::new("LIVE_SOURCE_REPLACED", "回执来源已经变化"));
-            }
+        let mut by_path = BTreeMap::<String, Vec<BoundSource>>::new();
+        for source in self.enrolled_message_sources(account, &payload.context.sender_id)? {
+            by_path
+                .entry(source.database.clone())
+                .or_default()
+                .push(source);
+        }
+        let mut sources = Vec::with_capacity(by_path.len());
+        for (path, registered) in by_path {
+            lease.check()?;
+            let (_, salt, fingerprint) = match self.live_read_binding(account, &path) {
+                Ok(binding) => binding,
+                Err(e)
+                    if e.code == "SOURCE_NOT_FOUND"
+                        && matches!(Path::new(&path).try_exists(), Ok(false)) =>
+                {
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            let source = registered
+                .into_iter()
+                .find(|source| source.salt == salt && source.fingerprint == fingerprint)
+                .ok_or_else(|| AppError::new("LIVE_SOURCE_REPLACED", "回执来源已经变化"))?;
+            sources.push(source);
+        }
+        if sources.is_empty() {
+            return Ok(false);
+        }
+        if self.checked_send_context(account, "filehelper")? != current {
+            return Err(AppError::new("CONNECTION_CHANGED", "登记回执期间登录变化"));
         }
         let proof = ExactMessageProof {
             local_record_observed_at: None,
@@ -247,7 +323,8 @@ impl Application {
                 revision: status.metadata.connection_revision,
                 key_revision: self.repository.key_revision(account)?,
             }),
-        )
+        )?;
+        Ok(true)
     }
 
     /// Returns None only when no durable native identity is available. An existing
@@ -279,10 +356,8 @@ impl Application {
         {
             return Err(mismatch());
         }
-        let _history = self
-            .history_guard
-            .try_lock()
-            .map_err(|_| AppError::new("BUSY", "已有来源读取正在执行"))?;
+        let lease = self.source_lease(&format!("receipt-read-{}", uuid::Uuid::new_v4()))?;
+        let _history = self.history_guard.read(|| lease.check())?;
         // A fresh filehelper context authenticates the current login without
         // preparing an expired send target or reusing the old connection epoch.
         let current = self.checked_send_context(account, "filehelper")?;
@@ -295,7 +370,6 @@ impl Application {
             ));
         }
         let keys = self.live_keys_local(account)?;
-        let lease = self.browse_lease("exact-send-receipt")?;
         let mut found: Option<(String, String)> = None;
         let mut matching_rows = 0;
         for source in &proof.sources {
@@ -330,12 +404,6 @@ impl Application {
                 };
                 let _validated = crate::live_view::encode_window(&window)?;
                 lease.check()?;
-                if self.live_read_binding(account, &source.database)?.0 != binding {
-                    return Err(AppError::new(
-                        "CONNECTION_CHANGED",
-                        "回查期间来源或登录身份变化",
-                    ));
-                }
                 for row in &window.rows {
                     if row.timestamp != proof.identity.timestamp {
                         return Err(mismatch());
@@ -376,6 +444,12 @@ impl Application {
                     return Err(mismatch());
                 }
                 selection.before = Some(next);
+            }
+            if self.live_read_binding(account, &source.database)?.0 != binding {
+                return Err(AppError::new(
+                    "CONNECTION_CHANGED",
+                    "回查期间来源或登录身份变化",
+                ));
             }
         }
         if self.checked_send_context(account, "filehelper")? != current {

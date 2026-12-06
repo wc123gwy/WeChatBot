@@ -66,10 +66,11 @@ impl CapabilityProvider for ExactReader {
             .into(),
             attempt_id: s.attempt_id.into(),
             context_digest: s.context_digest.into(),
-            evidence: if native == 0 {
-                SendEvidence::NativeQueued
-            } else {
-                SendEvidence::ServerAccepted
+            evidence: match native {
+                0 => SendEvidence::NativeQueued,
+                3 => SendEvidence::Unknown,
+                4 => SendEvidence::RecipientConfirmed,
+                _ => SendEvidence::ServerAccepted,
             },
             provider_reference: Some(
                 NativeMessageIdentity {
@@ -94,7 +95,8 @@ impl CapabilityProvider for ExactReader {
             .require(fingerprint)?;
         assert_eq!(s.username, "filehelper");
         assert_eq!(s.query.as_ref().unwrap().from_timestamp, Some(1700000000));
-        if let Some((started, release)) = self.read_pause.lock().unwrap().take() {
+        let pause = self.read_pause.lock().unwrap().take();
+        if let Some((started, release)) = pause {
             let _ = started.send(());
             let _ = release.recv_timeout(std::time::Duration::from_secs(5));
         }
@@ -233,12 +235,12 @@ fn native_queued_never_promotes_or_resubmits_and_same_task_server_receipt_does_p
         p.mode.store(6, Ordering::SeqCst);
         let status = app.reconcile_send_local(&f.account, &id).unwrap();
         assert_eq!(status.state, SendState::Unknown);
-        assert_eq!(status.evidence, Some(SendEvidence::Unknown));
+        assert_eq!(status.evidence, Some(SendEvidence::NativeQueued));
     }
     p.mode.store(3, Ordering::SeqCst);
     let status = app.reconcile_send_local(&f.account, &id).unwrap();
     assert_eq!(status.state, SendState::Unknown);
-    assert_eq!(status.evidence, Some(SendEvidence::Unknown));
+    assert_eq!(status.evidence, Some(SendEvidence::NativeQueued));
     assert!(app.execute_send_local(&f.account, &id).is_err());
     assert_eq!(p.submissions.load(Ordering::SeqCst), 1);
 
@@ -248,6 +250,96 @@ fn native_queued_never_promotes_or_resubmits_and_same_task_server_receipt_does_p
     assert_eq!(status.evidence, Some(SendEvidence::ServerAccepted));
     assert!(app.execute_send_local(&f.account, &id).is_err());
     assert_eq!(p.submissions.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn exact_receipt_missing_from_archive_still_uses_native_confirmation() {
+    let (f, p, app, id) = start();
+    p.mode.store(6, Ordering::SeqCst);
+    p.native_evidence.store(3, Ordering::SeqCst);
+    let pending = app.reconcile_send_local(&f.account, &id).unwrap();
+    assert_eq!(pending.state, SendState::Unknown);
+    assert_eq!(pending.evidence, Some(SendEvidence::NativeQueued));
+    p.native_evidence.store(2, Ordering::SeqCst);
+    assert_eq!(
+        app.reconcile_send_local(&f.account, &id).unwrap_err().code,
+        "RECEIPT_MISMATCH"
+    );
+    assert_eq!(f.repo.send_status(&f.account, &id).unwrap().state, SendState::Unknown);
+    p.native_evidence.store(1, Ordering::SeqCst);
+    let accepted = app.reconcile_send_local(&f.account, &id).unwrap();
+    assert_eq!(accepted.state, SendState::ServerAccepted);
+    assert_eq!(accepted.attempt_id, pending.attempt_id);
+    p.mode.store(1, Ordering::SeqCst);
+    p.native_evidence.store(4, Ordering::SeqCst);
+    let confirmed = app.reconcile_send_local(&f.account, &id).unwrap();
+    assert_eq!(confirmed.state, SendState::RecipientConfirmed);
+    assert_eq!(confirmed.attempt_id, pending.attempt_id);
+    assert!(app.execute_send_local(&f.account, &id).is_err());
+    assert_eq!(p.submissions.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn exact_receipt_ignores_obsolete_registrations_only_when_current_source_is_verified() {
+    use aes_gcm::{
+        Aes256Gcm, KeyInit, Nonce,
+        aead::{Aead, Payload},
+    };
+
+    let (f, p, app, id) = start();
+    let state_id = "automatic-source-recovery-v1";
+    let mut document = f.repo.library_get(&f.account, state_id).unwrap();
+    let scope = format!("WeRC/library/v1/{}/{state_id}", f.account);
+    let key = p.unprotect_key(&scope, &document.wrapped_key).unwrap();
+    let cipher = Aes256Gcm::new_from_slice(&key).unwrap();
+    let raw = cipher
+        .decrypt(
+            Nonce::from_slice(&document.nonce),
+            Payload {
+                msg: &document.ciphertext,
+                aad: &serde_json::to_vec(&document.header).unwrap(),
+            },
+        )
+        .unwrap();
+    let mut state: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    let sources = state["sources"].as_array_mut().unwrap();
+    let current = sources[0].clone();
+    let mut obsolete = current.clone();
+    obsolete["fingerprint"] = serde_json::json!("8".repeat(64));
+    sources.insert(0, obsolete);
+    let mut missing = current;
+    missing["database"] = serde_json::json!(f.database.with_file_name("missing.db"));
+    sources.push(missing);
+    document.header.revision += 1;
+    document.nonce[0] ^= 1;
+    document.ciphertext = cipher
+        .encrypt(
+            Nonce::from_slice(&document.nonce),
+            Payload {
+                msg: &serde_json::to_vec(&state).unwrap(),
+                aad: &serde_json::to_vec(&document.header).unwrap(),
+            },
+        )
+        .unwrap();
+    f.repo.library_save(&[document], None).unwrap();
+    f.repo
+        .library_delete(&f.account, &format!("send-exact-{id}"), 1)
+        .unwrap();
+
+    p.mode.store(1, Ordering::SeqCst);
+    let accepted = app.reconcile_send_local(&f.account, &id).unwrap();
+    assert_eq!(accepted.state, SendState::ServerAccepted);
+    assert_eq!(p.queries.load(Ordering::SeqCst), 1);
+    assert_eq!(p.submissions.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        app.backfill_status_local(&f.account).unwrap().source_count,
+        3
+    );
+    f.prepare().unwrap();
+    assert_eq!(
+        app.backfill_status_local(&f.account).unwrap().source_count,
+        2
+    );
 }
 #[test]
 fn broken_archive_does_not_hide_native_acceptance_for_the_same_attempt() {
@@ -270,13 +362,13 @@ fn broken_archive_does_not_hide_native_acceptance_for_the_same_attempt() {
 }
 
 #[test]
-fn blocked_archive_receipt_read_does_not_block_new_submission() {
+fn blocked_archive_receipt_read_only_blocks_duplicate_query_for_same_task() {
     let (f, p, app, id) = start();
     let next = app
         .create_text_send_local(
             &f.account,
             "filehelper",
-            "new synthetic message",
+            "自动化测试：精确回执",
             "owned-while-reconciling",
         )
         .unwrap();
@@ -293,13 +385,18 @@ fn blocked_archive_receipt_read_does_not_block_new_submission() {
     *p.read_pause.lock().unwrap() = Some((started, paused));
     let reconciler = app.clone();
     let account = f.account.clone();
-    let sweep = std::thread::spawn(move || reconciler.reconcile_send_local(&account, &id));
+    let first_id = id.clone();
+    let sweep = std::thread::spawn(move || reconciler.reconcile_send_local(&account, &first_id));
     waiting
         .recv_timeout(std::time::Duration::from_secs(3))
         .unwrap();
     let result = app.execute_send_local(&f.account, &next.metadata.id);
+    let duplicate = app.reconcile_send_local(&f.account, &id);
+    let parallel = app.reconcile_send_local(&f.account, &next.metadata.id);
     let _ = release.send(());
     assert_eq!(result.unwrap().state, SendState::Unknown);
+    assert_eq!(duplicate.unwrap_err().code, "BUSY");
+    assert_eq!(parallel.unwrap_err().code, "LIVE_READ_FAILED");
     assert_eq!(sweep.join().unwrap().unwrap_err().code, "LIVE_READ_FAILED");
     assert_eq!(p.submissions.load(Ordering::SeqCst), 2);
 }

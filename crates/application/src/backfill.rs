@@ -57,6 +57,71 @@ struct State {
     pages: u64,
     rows: u64,
 }
+
+impl State {
+    fn has_current_source(&self, database: &str, salt: &[u8; 16], fingerprint: &str) -> bool {
+        let mut at_path = self
+            .sources
+            .iter()
+            .filter(|source| source.database == database);
+        at_path
+            .next()
+            .is_some_and(|source| &source.salt == salt && source.fingerprint == fingerprint)
+            && at_path.next().is_none()
+    }
+
+    fn register_source(
+        &mut self,
+        database: &str,
+        salt: [u8; 16],
+        fingerprint: String,
+    ) -> AppResult<bool> {
+        if self.has_current_source(database, &salt, &fingerprint) {
+            return Ok(false);
+        }
+        // Retain the current file's checkpoint and discard old registrations at this path.
+        let current = self
+            .sources
+            .iter()
+            .position(|source| source.salt == salt && source.fingerprint == fingerprint);
+        let mut index = 0;
+        let mut before_next = 0;
+        self.sources.retain_mut(|source| {
+            let keep = if current == Some(index) {
+                source.database = database.into();
+                true
+            } else {
+                source.database != database
+            };
+            before_next += usize::from(keep && index < self.next_source);
+            index += 1;
+            keep
+        });
+        if current.is_none() {
+            if self.sources.len() >= 512 {
+                return Err(AppError::new(
+                    "SOURCE_LIMIT_EXCEEDED",
+                    "自动补读来源超过512个",
+                ));
+            }
+            self.sources.push(Source {
+                database: database.into(),
+                salt,
+                fingerprint,
+                completed_until: None,
+                full_scan_at: None,
+                until: None,
+                from: None,
+                after: None,
+                error: None,
+                retry_at: 0,
+            });
+        }
+        self.next_source = before_next % self.sources.len();
+        Ok(true)
+    }
+}
+
 #[derive(Serialize)]
 pub struct BackfillStatus {
     pub source_count: usize,
@@ -376,11 +441,7 @@ impl Application {
                             .as_ref()
                             .is_some_and(|(_, state)| {
                                 state.login == context.sender_id
-                                    && state.sources.iter().any(|s| {
-                                        s.fingerprint == fingerprint
-                                            && s.salt == salt
-                                            && s.database == database
-                                    })
+                                    && state.has_current_source(&database, &salt, &fingerprint)
                             });
                     self.bind_live_source_local(account, &database, true)?;
                     let keys = self.live_keys_local(account);
@@ -483,35 +544,8 @@ impl Application {
                 "补读来源与当前登录者不同",
             ));
         }
-        // Existing canonical file identity keeps its checkpoint across reconnection.
-        if let Some(source) = state
-            .sources
-            .iter_mut()
-            .find(|s| s.fingerprint == fingerprint && s.salt == salt)
-        {
-            if source.database == database {
-                return Ok(());
-            }
-            source.database = database.into();
-        } else {
-            if state.sources.len() >= 512 {
-                return Err(AppError::new(
-                    "SOURCE_LIMIT_EXCEEDED",
-                    "自动补读来源超过512个",
-                ));
-            }
-            state.sources.push(Source {
-                database: database.into(),
-                salt,
-                fingerprint,
-                completed_until: None,
-                full_scan_at: None,
-                until: None,
-                from: None,
-                after: None,
-                error: None,
-                retry_at: 0,
-            });
+        if !state.register_source(database, salt, fingerprint)? {
+            return Ok(());
         }
         let document =
             self.seal_document(account, STATE, "backfill_state", old_revision + 1, &state)?;

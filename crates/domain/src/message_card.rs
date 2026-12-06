@@ -478,6 +478,7 @@ pub fn quote_matches(
     xml: &str,
     text: &str,
     server: &str,
+    source_type: u64,
     source_text: &str,
 ) -> Result<bool, &'static str> {
     let root = document(xml)?;
@@ -486,11 +487,23 @@ pub fn quote_matches(
     }
     let app = root.child("appmsg")?.ok_or(INVALID)?;
     let quote = app.child("refermsg")?.ok_or(INVALID)?;
+    let quoted_type = quote
+        .value("type")?
+        .trim()
+        .parse::<u64>()
+        .map_err(|_| INVALID)?;
+    let source_matches = match source_type {
+        1 => quoted_type == 1 && quote.value("content")? == source_text,
+        3 | 47 => quoted_type == source_type,
+        crate::outbox::QUOTE_CARD_TYPE => {
+            matches!(quoted_type, 49 | crate::outbox::QUOTE_CARD_TYPE)
+        }
+        _ => false,
+    };
     Ok(app.value("type")?.trim() == "57"
         && app.value("title")? == text
         && quote.value("svrid")? == server
-        && quote.value("type")?.trim() == "1"
-        && quote.value("content")? == source_text)
+        && source_matches)
 }
 
 pub fn parse(xml: &str) -> Result<Option<MessageCard>, &'static str> {
@@ -566,23 +579,49 @@ mod tests {
     #[test]
     fn exact_quote_receipt_checks_original_identity_and_rejects_duplicate_fields() {
         let xml = "<msg><appmsg><type>57</type><title>reply &amp; text</title><refermsg><type>1</type><svrid>123</svrid><content>source</content></refermsg></appmsg></msg>";
-        assert!(super::quote_matches(xml, "reply & text", "123", "source").unwrap());
+        assert!(super::quote_matches(xml, "reply & text", "123", 1, "source").unwrap());
         for (body, id, source) in [
             ("different", "123", "source"),
             ("reply & text", "124", "source"),
             ("reply & text", "123", "different"),
         ] {
-            assert!(!super::quote_matches(xml, body, id, source).unwrap());
+            assert!(!super::quote_matches(xml, body, id, 1, source).unwrap());
         }
         assert!(
             super::quote_matches(
                 &xml.replace("<svrid>123</svrid>", "<svrid>123</svrid><svrid>124</svrid>"),
                 "reply & text",
                 "123",
+                1,
                 "source"
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn exact_quote_receipt_keeps_media_source_type_and_full_card_identity() {
+        use crate::outbox::QUOTE_CARD_TYPE;
+        let id = "9007199254740993";
+        for (source_type, quoted_type) in [
+            (3, 3),
+            (47, 47),
+            (QUOTE_CARD_TYPE, 49),
+            (QUOTE_CARD_TYPE, QUOTE_CARD_TYPE),
+        ] {
+            let xml = app(&format!(
+                "<type>57</type><title>reply</title><refermsg><type>{quoted_type}</type><svrid>{id}</svrid><content><![CDATA[<refermsg><svrid>9007199254740992</svrid></refermsg>]]></content></refermsg>"
+            ));
+            assert!(quote_matches(&xml, "reply", id, source_type, "").unwrap());
+            assert!(!quote_matches(&xml, "reply", "9007199254740992", source_type, "").unwrap());
+            assert!(!quote_matches(&xml, "different reply", id, source_type, "").unwrap());
+            assert!(!quote_matches(&xml, "reply", id, 1, "").unwrap());
+            let duplicate = xml.replace(
+                &format!("<type>{quoted_type}</type>"),
+                "<type>3</type><type>47</type>",
+            );
+            assert!(quote_matches(&duplicate, "reply", id, source_type, "").is_err());
+        }
     }
     use super::*;
     fn app(body: &str) -> String {
