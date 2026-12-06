@@ -70,6 +70,7 @@ struct Reader {
     quote_calls: AtomicUsize,
     quote_source_ids: Mutex<Vec<String>>,
     quote_source_rows: Mutex<Vec<LiveMessage>>,
+    recipient_lease_epochs: AtomicBool,
     plain_send_calls: AtomicUsize,
     quote_submit_pause: Mutex<Option<QuoteSubmitPause>>,
     quote_observation: Mutex<
@@ -1004,6 +1005,9 @@ impl CapabilityProvider for Reader {
         {
             context.target_id = target.into();
             context.target_display_name = target.into();
+            if self.recipient_lease_epochs.load(Ordering::SeqCst) {
+                context.epoch = format!("{}:target:{:032x}", context.epoch, 1);
+            }
         }
         Ok(context)
     }
@@ -2263,6 +2267,7 @@ impl Fixture {
             quote_calls: AtomicUsize::new(0),
             quote_source_ids: Mutex::new(Vec::new()),
             quote_source_rows: Mutex::new(Vec::new()),
+            recipient_lease_epochs: AtomicBool::new(false),
             plain_send_calls: AtomicUsize::new(0),
             quote_submit_pause: Mutex::new(None),
             quote_observation: Mutex::new(None),

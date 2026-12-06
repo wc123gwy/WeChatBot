@@ -120,6 +120,9 @@ async fn native_position_quotes_bind_the_exact_group_source_and_reject_ambiguity
     let group = "owned-group@chatroom";
     *f.reader.recipients.lock().unwrap() = vec![private.into(), group.into()];
     f.reader
+        .recipient_lease_epochs
+        .store(true, Ordering::SeqCst);
+    f.reader
         .auto_sources
         .lock()
         .unwrap()

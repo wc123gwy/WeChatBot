@@ -136,9 +136,11 @@ impl Application {
         }
         self.prepare_client_target_if_needed(p, account, &input.username)?;
         let (context, revision) = self.checked_send_context(account, &input.username)?;
+        // A native recipient lease has its own epoch. Compare the login
+        // context with another read for the same built-in target.
         if context.sender_id != payload.sender_id
-            || context.epoch != login.0.epoch
             || revision != login.1
+            || self.checked_send_context(account, "filehelper")? != login
         {
             return Err(source_identity_mismatch());
         }
