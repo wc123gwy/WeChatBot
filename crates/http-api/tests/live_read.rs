@@ -360,10 +360,10 @@ impl CapabilityProvider for Reader {
             s.source.sha256,
             hex::encode(Sha256::digest(s.source.text.as_bytes()))
         );
-        let expected_body = match s.source.server_id.as_str() {
-            "9007199254741997" => "quoted-literal:\nexact private text".to_owned(),
-            "9007199254741999" => "quoted-literal:\nexact group text".to_owned(),
-            "9007199254742001" | "9007199254742003" | "9007199254742004" => String::new(),
+        let expected_body = match (s.source.native_type, s.source.server_id.as_str()) {
+            (1, "9007199254741997") => "quoted-literal:\nexact private text".to_owned(),
+            (1, "9007199254741999") => "quoted-literal:\nexact group text".to_owned(),
+            (kind, _) if kind != 1 => String::new(),
             _ => format!("owned-message-for-{}", s.submission.context.target_id),
         };
         assert_eq!(s.source.text, expected_body);

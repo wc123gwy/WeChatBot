@@ -163,18 +163,20 @@ async fn native_position_quotes_bind_the_exact_group_source_and_reject_ambiguity
         }
     };
     let quote_xml = "<msg><appmsg><type>57</type><title>owned card</title><refermsg><type>1</type><svrid>9007199254741999</svrid><fromusr>owned-group@chatroom</fromusr><chatusr>group-member</chatusr><content>exact group text</content></refermsg></appmsg></msg>";
-    let observe = |sequence: u64, server_id: &str, target: &str, outgoing: bool, message_type: u32| {
-        let metadata = match message_type {
-            1 => None,
-            49 => Some(quote_xml.into()),
-            _ => Some("<owned/>".into()),
-        };
+    let share_xml = "<msg><appmsg><type>4</type><title>Test video share</title><url>https://example.test/video</url><sourcedisplayname>Test video app</sourcedisplayname></appmsg></msg>";
+    let link_xml = "<msg><appmsg><type>5</type><title>Test link</title><url>https://example.test/page</url></appmsg></msg>";
+    let file_xml = "<msg><appmsg><type>6</type><title>Test file.txt</title></appmsg></msg>";
+    let observe = |sequence: u64,
+                   server_id: &str,
+                   target: &str,
+                   outgoing: bool,
+                   message_type: u32,
+                   app: Option<(&str, u64)>| {
+        let metadata = app
+            .map(|(xml, _)| xml.into())
+            .or_else(|| (message_type != 1).then(|| "<owned/>".into()));
         if target == group && !outgoing && server_id != "0" {
-            let message_type = if message_type == 49 {
-                QUOTE_CARD_TYPE
-            } else {
-                u64::from(message_type)
-            };
+            let message_type = app.map_or(u64::from(message_type), |(_, stored_type)| stored_type);
             f.reader
                 .quote_source_rows
                 .lock()
@@ -219,15 +221,63 @@ async fn native_position_quotes_bind_the_exact_group_source_and_reject_ambiguity
             .unwrap()
             .position
     };
-    let private_pos = observe(1, "9007199254741997", private, false, 1);
-    let identical_newer = observe(2, "9007199254741998", private, false, 1);
-    let group_pos = observe(3, "9007199254741999", group, false, 1);
-    let zero_id = observe(4, "0", group, false, 1);
-    let media = observe(5, "9007199254742001", group, false, 3);
-    let outgoing = observe(6, "9007199254742002", group, true, 1);
-    let emoticon = observe(7, "9007199254742003", group, false, 47);
-    let quote_card = observe(8, "9007199254742004", group, false, 49);
-    let unsupported = observe(9, "9007199254742005", group, false, 43);
+    let private_pos = observe(1, "9007199254741997", private, false, 1, None);
+    let identical_newer = observe(2, "9007199254741998", private, false, 1, None);
+    let group_pos = observe(3, "9007199254741999", group, false, 1, None);
+    let zero_id = observe(4, "0", group, false, 1, None);
+    let media = observe(5, "9007199254742001", group, false, 3, None);
+    let outgoing = observe(6, "9007199254742002", group, true, 1, None);
+    let emoticon = observe(7, "9007199254742003", group, false, 47, None);
+    let quote_card = observe(
+        8,
+        "9007199254742004",
+        group,
+        false,
+        49,
+        Some((quote_xml, QUOTE_CARD_TYPE)),
+    );
+    let share_type = quote_app_message_type(4).unwrap();
+    let share = observe(
+        9,
+        "9007199254742005",
+        group,
+        false,
+        49,
+        Some((share_xml, share_type)),
+    );
+    // Some live database rows expose only type 49 and carry the subtype in XML.
+    let link = observe(
+        10,
+        "9007199254742006",
+        group,
+        false,
+        49,
+        Some((link_xml, 49)),
+    );
+    let private_link = observe(
+        11,
+        "9007199254742007",
+        private,
+        false,
+        49,
+        Some((link_xml, 49)),
+    );
+    let wrong_subtype = observe(
+        12,
+        "9007199254742008",
+        group,
+        false,
+        49,
+        Some((share_xml, quote_app_message_type(5).unwrap())),
+    );
+    let unsupported = observe(
+        13,
+        "9007199254742009",
+        group,
+        false,
+        49,
+        Some((file_xml, 49)),
+    );
     let msg = |target: &str, position, key: &str| json!({"username":target,"position":position,"text":"owned reply","idempotency_key":key});
     let key = "owned-observed-quote-private";
     let (status, response) = request(&f.account, msg(private, private_pos, key)).await;
@@ -292,6 +342,13 @@ async fn native_position_quotes_bind_the_exact_group_source_and_reject_ambiguity
             "QUOTE_SOURCE_TYPE_UNSUPPORTED",
         ),
         (
+            private,
+            private_link,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "QUOTE_SOURCE_TYPE_UNSUPPORTED",
+        ),
+        (group, share, StatusCode::BAD_REQUEST, "INVALID_ARGUMENT"),
+        (
             group,
             unsupported + 1,
             StatusCode::NOT_FOUND,
@@ -312,6 +369,11 @@ async fn native_position_quotes_bind_the_exact_group_source_and_reject_ambiguity
     let mut incorrect_id = msg(group, group_pos, "owned-observed-quote-invalid");
     incorrect_id["server_id"] = json!("9007199254741998");
     let (_, invalid) = request(&f.account, incorrect_id).await;
+    assert_eq!(invalid["error"]["code"], "QUOTE_SOURCE_IDENTITY_MISMATCH");
+    let mut wrong_card = msg(group, wrong_subtype, "owned-observed-quote-wrong-card");
+    wrong_card["server_id"] = json!("9007199254742008");
+    let (status, invalid) = request(&f.account, wrong_card).await;
+    assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(invalid["error"]["code"], "QUOTE_SOURCE_IDENTITY_MISMATCH");
     let (status, _) = request(
         "wrong-account",
@@ -355,6 +417,8 @@ async fn native_position_quotes_bind_the_exact_group_source_and_reject_ambiguity
         (media, "9007199254742001", 3),
         (emoticon, "9007199254742003", 47),
         (quote_card, "9007199254742004", QUOTE_CARD_TYPE),
+        (share, "9007199254742005", share_type),
+        (link, "9007199254742006", quote_app_message_type(5).unwrap()),
     ] {
         let mut input = msg(group, position, &format!("owned-observed-quote-{position}"));
         input["server_id"] = json!(server);
@@ -403,7 +467,9 @@ async fn native_position_quotes_bind_the_exact_group_source_and_reject_ambiguity
             "9007199254741999",
             "9007199254742001",
             "9007199254742003",
-            "9007199254742004"
+            "9007199254742004",
+            "9007199254742005",
+            "9007199254742006"
         ]
     );
     assert_eq!(f.reader.plain_send_calls.load(Ordering::SeqCst), 0);

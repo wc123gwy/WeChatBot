@@ -92,19 +92,22 @@ impl Application {
             return Err(source_identity_mismatch());
         }
         let group = is_group_account(&route.conversation);
+        let unsupported = || {
+            AppError::new(
+                "QUOTE_SOURCE_TYPE_UNSUPPORTED",
+                "仅支持普通文字和群聊的原生图片、自定义表情、引用、应用分享及链接卡片",
+            )
+        };
         let (native_type, original) = match (group, row.message_type, row.app_subtype) {
             (_, 1, _) => (
                 1,
                 observed_quote_body(&route.conversation, &payload.message.text),
             ),
             (true, kind @ (3 | 47), _) => (u64::from(kind), ""),
-            (true, 49, Some(57)) => (QUOTE_CARD_TYPE, ""),
-            _ => {
-                return Err(AppError::new(
-                    "QUOTE_SOURCE_TYPE_UNSUPPORTED",
-                    "仅支持普通文字和群聊的原生图片、自定义表情、引用卡片",
-                ));
+            (true, 49, Some(subtype)) => {
+                (quote_app_message_type(subtype).ok_or_else(unsupported)?, "")
             }
+            _ => return Err(unsupported()),
         };
         if native_type != 1 && input.server_id.is_none() {
             return Err(AppError::new(

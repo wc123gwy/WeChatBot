@@ -268,6 +268,15 @@ pub struct QuoteSource {
 }
 pub const QUOTE_CARD_TYPE: u64 = (57 << 32) | 49;
 
+/// App-message subtypes supported as authenticated group quote sources.
+pub fn quote_app_message_type(subtype: u32) -> Option<u64> {
+    match subtype {
+        3 | 4 | 5 | 33 | 36 => Some((u64::from(subtype) << 32) | 49),
+        57 => Some(QUOTE_CARD_TYPE),
+        _ => None,
+    }
+}
+
 fn quote_text_type() -> u64 {
     1
 }
@@ -281,10 +290,12 @@ impl QuoteSource {
             .is_ok_and(|n| n > 0 && n.to_string() == self.server_id)
             && match self.native_type {
                 1 => valid_send_text(&self.text),
-                3 | 47 | QUOTE_CARD_TYPE => {
-                    self.position.is_some_and(|p| p > 0) && self.text.is_empty()
+                kind => {
+                    (matches!(kind, 3 | 47)
+                        || quote_app_message_type((kind >> 32) as u32) == Some(kind))
+                        && self.position.is_some_and(|p| p > 0)
+                        && self.text.is_empty()
                 }
-                _ => false,
             }
             && self.sha256.len() == 64
             && self

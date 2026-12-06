@@ -495,8 +495,8 @@ pub fn quote_matches(
     let source_matches = match source_type {
         1 => quoted_type == 1 && quote.value("content")? == source_text,
         3 | 47 => quoted_type == source_type,
-        crate::outbox::QUOTE_CARD_TYPE => {
-            matches!(quoted_type, 49 | crate::outbox::QUOTE_CARD_TYPE)
+        kind if crate::outbox::quote_app_message_type((kind >> 32) as u32) == Some(kind) => {
+            quoted_type == 49 || quoted_type == kind
         }
         _ => false,
     };
@@ -601,13 +601,19 @@ mod tests {
 
     #[test]
     fn exact_quote_receipt_keeps_media_source_type_and_full_card_identity() {
-        use crate::outbox::QUOTE_CARD_TYPE;
+        use crate::outbox::{QUOTE_CARD_TYPE, quote_app_message_type};
         let id = "9007199254740993";
+        let share = quote_app_message_type(4).unwrap();
+        let link = quote_app_message_type(5).unwrap();
         for (source_type, quoted_type) in [
             (3, 3),
             (47, 47),
             (QUOTE_CARD_TYPE, 49),
             (QUOTE_CARD_TYPE, QUOTE_CARD_TYPE),
+            (share, 49),
+            (share, share),
+            (link, 49),
+            (link, link),
         ] {
             let xml = app(&format!(
                 "<type>57</type><title>reply</title><refermsg><type>{quoted_type}</type><svrid>{id}</svrid><content><![CDATA[<refermsg><svrid>9007199254740992</svrid></refermsg>]]></content></refermsg>"
@@ -616,6 +622,11 @@ mod tests {
             assert!(!quote_matches(&xml, "reply", "9007199254740992", source_type, "").unwrap());
             assert!(!quote_matches(&xml, "different reply", id, source_type, "").unwrap());
             assert!(!quote_matches(&xml, "reply", id, 1, "").unwrap());
+            let wrong_subtype = xml.replace(
+                &format!("<type>{quoted_type}</type>"),
+                &format!("<type>{}</type>", quote_app_message_type(36).unwrap()),
+            );
+            assert!(!quote_matches(&wrong_subtype, "reply", id, source_type, "").unwrap());
             let duplicate = xml.replace(
                 &format!("<type>{quoted_type}</type>"),
                 "<type>3</type><type>47</type>",
