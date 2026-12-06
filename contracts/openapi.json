@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "WeRC Native API",
-    "version": "1.2.12",
+    "version": "1.2.13",
     "description": "Windows 微信消息与资料接口。HTTP 和 MCP 共用同一核心；发送结果以任务状态为准，历史补读受本机数据限制。"
   },
   "servers": [
@@ -4055,7 +4055,7 @@
       "post": {
         "operationId": "reconcileSend",
         "summary": "回查原生发送回执",
-        "description": "需要operations:read；只回查已有提交，终态返回原状态，不重新发送或续期批准。后台每5秒检查至多16条，按历史游标续页；状态/证据变化才产生outbox.updated。旧连接结果无法核对时仍保留Unknown。",
+        "description": "需要operations:read；只回查已有提交，终态返回原状态，不重新发送或续期批准。新提交优先回查，历史任务按游标续页；状态或证据变化才产生outbox.updated。未取得可关联的服务端或接收端证据时保留unknown。原连接变化且无法核对时返回409，保留原任务状态。",
         "security": [
           {
             "bearerAuth": []

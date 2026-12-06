@@ -952,6 +952,17 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         }
     });
+    let recent_receipt_application = application.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            recent_receipt_application.wait_for_recent_receipt().await;
+            let worker = recent_receipt_application.clone();
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                worker.reconcile_recent_receipt_local()
+            })
+            .await;
+        }
+    });
     let receipt_application = application.clone();
     tauri::async_runtime::spawn(async move {
         let mut receipt_cursor: Option<(String, Option<i64>)> = None;

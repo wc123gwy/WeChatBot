@@ -1,11 +1,11 @@
-# WeRC v1.2.12
+# WeRC v1.2.13
 
 适用于 Windows 10 1903 及以上 / Windows 11 x64。首次运行按全屏引导连接微信，可选授权 Bot；应用密码默认关闭。支持消息收发、资料浏览与导出、离线归档、语音转写及 HTTP / MCP 接入。
 
 ## 本版更新 / What's new
 
-- 群聊原生引用支持应用分享卡片（包括 B 站分享）和网页链接卡片。/ Group replies can natively quote app share cards, including Bilibili shares, and web link cards.
-- API 按当前账号、群聊、接收位置和完整消息 ID 核验卡片，再提交引用。/ The API verifies the active account, group conversation, receive position, and full message ID before submitting a quote.
+- 新提交优先回查发送回执，取得与原任务匹配的服务端证据后更新任务状态。/ Recent sends are checked first and updated when matching server evidence is available.
+- 改善引用与文件消息的回执识别。原连接变化且无法核对时，API 返回明确的冲突错误并保留原任务状态。/ Receipt matching now handles additional quote and file record formats. The API returns a conflict if the original connection changes and the receipt cannot be verified.
 
 ## 兼容与使用限制
 

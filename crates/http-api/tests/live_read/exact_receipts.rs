@@ -20,6 +20,12 @@ impl CapabilityProvider for ExactReader {
     fn resolve_send_context(&self, a: &str, t: &str) -> AppResult<SendContext> {
         self.inner.resolve_send_context(a, t)
     }
+    fn validate_receipt_context(&self, account: &str, context: &SendContext) -> AppResult<()> {
+        if self.resolve_send_context(account, &context.target_id)? != *context {
+            return Err(AppError::new("NATIVE_CONTEXT_CHANGED", "原提交连接已变化"));
+        }
+        Ok(())
+    }
     fn protect_key(&self, c: &str, k: &[u8]) -> AppResult<Vec<u8>> {
         self.inner.protect_key(c, k)
     }
@@ -223,6 +229,60 @@ fn exact_receipt_survives_read_failure_reopen_and_connection_change_without_rese
     let disk = std::fs::read(f.directory.join("state.sqlite3")).unwrap();
     assert!(!disk.windows(19).any(|b| b == b"6828192415391867026"));
 }
+
+#[tokio::test]
+async fn recent_receipt_captures_new_attempt_before_the_history_sweep() {
+    let (f, provider, previous_app, old_id) = start();
+    drop(previous_app);
+    let app = Application::new(f.repo.clone(), provider.clone());
+    let draft = app
+        .create_text_send_local(
+            &f.account,
+            "filehelper",
+            "自动化测试：精确回执",
+            "owned-fresh-receipt-attempt",
+        )
+        .unwrap();
+    let id = &draft.metadata.id;
+    app.approve_text_send_local(&f.account, id, &draft.metadata.request_digest, true)
+        .unwrap();
+    let submitted = app.execute_send_local(&f.account, id).unwrap();
+    assert_eq!(submitted.state, SendState::Unknown);
+    assert_eq!(submitted.evidence, Some(SendEvidence::NativeQueued));
+
+    provider.mode.store(3, Ordering::SeqCst); // Exact local row, no server ID yet.
+    assert!(app.reconcile_recent_receipt_local().unwrap());
+    assert_eq!(
+        f.repo.send_status(&f.account, id).unwrap().state,
+        SendState::Unknown
+    );
+    assert!(
+        f.repo
+            .library_get(&f.account, &format!("send-exact-{id}"))
+            .is_ok()
+    );
+
+    provider.mode.store(1, Ordering::SeqCst);
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            app.wait_for_recent_receipt().await;
+            if app.reconcile_recent_receipt_local().unwrap() {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let confirmed = f.repo.send_status(&f.account, id).unwrap();
+    assert_eq!(confirmed.attempt_id, submitted.attempt_id);
+    assert_eq!(confirmed.state, SendState::ServerAccepted);
+    assert_eq!(
+        f.repo.send_status(&f.account, &old_id).unwrap().state,
+        SendState::Unknown
+    );
+    assert!(!app.run_send_once_local().unwrap());
+    assert_eq!(provider.submissions.load(Ordering::SeqCst), 2);
+}
 #[test]
 fn native_queued_never_promotes_or_resubmits_and_same_task_server_receipt_does_promote() {
     let (f, p, app, id) = start();
@@ -265,7 +325,10 @@ fn exact_receipt_missing_from_archive_still_uses_native_confirmation() {
         app.reconcile_send_local(&f.account, &id).unwrap_err().code,
         "RECEIPT_MISMATCH"
     );
-    assert_eq!(f.repo.send_status(&f.account, &id).unwrap().state, SendState::Unknown);
+    assert_eq!(
+        f.repo.send_status(&f.account, &id).unwrap().state,
+        SendState::Unknown
+    );
     p.native_evidence.store(1, Ordering::SeqCst);
     let accepted = app.reconcile_send_local(&f.account, &id).unwrap();
     assert_eq!(accepted.state, SendState::ServerAccepted);
@@ -576,6 +639,59 @@ async fn exact_local_record_api_needs_scope_and_does_not_requery_or_expose_conte
     }
     assert_eq!(p.queries.load(Ordering::SeqCst), queries);
     assert_eq!(p.submissions.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn unavailable_original_native_receipt_returns_conflict_and_preserves_status() {
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use tower::ServiceExt;
+    let (f, p, app, _) = start();
+    let draft = app
+        .create_text_send_local(
+            &f.account,
+            "filehelper",
+            "自动化测试：原生连接已变化",
+            "owned-missing-receipt-context",
+        )
+        .unwrap();
+    let id = &draft.metadata.id;
+    app.approve_text_send_local(&f.account, id, &draft.metadata.request_digest, true)
+        .unwrap();
+    let submitted = app.execute_send_local(&f.account, id).unwrap();
+    p.inner.context.lock().unwrap().epoch = "reconnected-owned".into();
+
+    let allowed = app
+        .issue_token_local(
+            "owned receipt reader",
+            vec![f.account.clone()],
+            vec!["operations:read".into()],
+            1,
+        )
+        .unwrap();
+    app.enable_api(true);
+    let response = werc_http_api::router(Arc::new(app))
+        .oneshot(
+            Request::post(format!("/api/v1/outbox/{id}/reconcile"))
+                .header("Authorization", format!("Bearer {}", allowed.secret))
+                .header("Content-Type", "application/json")
+                .body(Body::from(serde_json::json!({"account_id": f.account}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 409);
+    let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+    let payload: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(payload["error"]["code"], "NATIVE_CONTEXT_CHANGED");
+    assert_eq!(payload["error"]["retryable"], false);
+    let saved = f.repo.send_status(&f.account, id).unwrap();
+    assert_eq!(saved.state, SendState::Unknown);
+    assert_eq!(saved.evidence, Some(SendEvidence::NativeQueued));
+    assert_eq!(saved.attempt_id, submitted.attempt_id);
+    assert_eq!(p.submissions.load(Ordering::SeqCst), 2);
 }
 
 #[test]

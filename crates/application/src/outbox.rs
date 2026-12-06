@@ -1208,13 +1208,16 @@ impl Application {
                 self.provider.submit_text(submission)
             }
         }));
-        match result {
+        let saved = match result {
             Ok(Ok(receipt)) => match self.save_send_receipt(&status, receipt) {
                 Ok(value) => Ok(value),
                 Err(error) => {
                     self.repository
                         .mark_send_unknown(account, id, &attempt, &error.code)?;
-                    Err(error)
+                    if payload.context.execution_mode == SendExecutionMode::Native {
+                        self.watch_recent_receipt(account, id);
+                    }
+                    return Err(error);
                 }
             },
             Ok(Err(error)) => self
@@ -1224,7 +1227,13 @@ impl Application {
                 self.repository
                     .mark_send_unknown(account, id, &attempt, "PROVIDER_SUBMIT_PANIC")
             }
+        }?;
+        if saved.state == SendState::Unknown
+            && payload.context.execution_mode == SendExecutionMode::Native
+        {
+            self.watch_recent_receipt(account, id);
         }
+        Ok(saved)
     }
     fn record_pre_submit_error(&self, account: &str, id: &str, e: &AppError) -> AppResult<()> {
         if !(matches!(
@@ -1332,7 +1341,12 @@ impl Application {
             {
                 ()
             }
-            Err(ref e) if exact_checked && e.code == "CONNECTION_CHANGED" => return Ok(status),
+            Err(ref e)
+                if exact_checked
+                    && matches!(e.code.as_str(), "CONNECTION_CHANGED" | "NATIVE_CONTEXT_CHANGED") =>
+            {
+                return Ok(status);
+            }
             Ok(_) if exact_checked => return Ok(status),
             other => {
                 return Err(exact_error

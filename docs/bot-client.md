@@ -22,7 +22,7 @@
 
 客户端可监听 `/api/v1/events/stream?account_id=...` 的 outbox.updated，再读取任务状态。排队由现有发送执行器处理；平台关闭时不会发送。撤销/过期的客户端令牌会阻止尚未提交的任务。自动停止的任务可从状态或 `outbox.updated` 读取 `error_code`。
 
-`POST /api/v1/outbox/{id}/reconcile` 的JSON为 `{"account_id":"账号ID"}`，允许有 operations:read 的客户端主动回查。后台优先处理待发送的任务，并定期逐条回查 Unknown/ServerAccepted，继续遍历历史。只有状态或证据变化才通知 outbox.updated。回查既不重新发送，也不续期批准。连接身份改变、原生回执丢失或提供方没有送达凭据时，结果仍可能未知。
+`POST /api/v1/outbox/{id}/reconcile` 的JSON为 `{"account_id":"账号ID"}`，允许有 operations:read 的客户端主动回查。后台优先回查刚提交的任务，也会遍历历史中的 `unknown` 和 `server_accepted`。状态或证据有变化时发出 `outbox.updated`。回查沿用原任务及原尝试。原生连接已变化且回执无法核对时，接口返回 HTTP 409，任务保留原状态。
 
 ### 朋友圈互动
 

@@ -54,8 +54,20 @@ fn verify_row(
     if row.local_id != identity.local_id.to_string() {
         return Ok(None);
     }
+    let stored_type = row.message_type.parse::<u64>().ok();
+    let stored_type = if stored_type == Some(49) {
+        row.metadata_body()
+            .and_then(|xml| {
+                werc_domain::message_card::app_subtype(49, xml)
+                    .ok()
+                    .flatten()
+            })
+            .map(|subtype| (u64::from(subtype) << 32) | 49)
+    } else {
+        stored_type
+    };
     if row.timestamp != identity.timestamp
-        || row.message_type.parse::<u64>().ok() != Some(identity.message_type)
+        || stored_type != Some(identity.message_type)
         || message_type(payload) != Some(identity.message_type)
         || row.sender_username.as_deref() != Some(payload.context.sender_id.as_str())
     {
@@ -127,6 +139,11 @@ mod tests {
             sender_username: Some("owned".into()),
             at_user_list: None,
         };
+        assert_eq!(
+            verify_row(&identity, &payload, &row).unwrap().as_deref(),
+            Some("9007199254740994")
+        );
+        row.message_type = "49".into();
         assert_eq!(
             verify_row(&identity, &payload, &row).unwrap().as_deref(),
             Some("9007199254740994")
