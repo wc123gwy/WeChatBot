@@ -14,6 +14,7 @@ npm run desktop:build
 前端预览：`npm run dev`，无需微信或原生组件。桌面开发：先运行 `./scripts/build-from-source.ps1 -PrepareOnly`，再运行 `npm run desktop:dev`。 / For a browser-only preview, run `npm run dev`. For desktop development, run `./scripts/build-from-source.ps1 -PrepareOnly`, then `npm run desktop:dev`.
 
 - `apps/desktop/`：界面与 Tauri 应用 / UI and Tauri app
+- `crates/local-host/`：本地后端生命周期、HTTP 监听和后台任务，可独立于 Tauri 编译。 / Local backend lifecycle, HTTP server, and background workers, built independently of Tauri.
 - `crates/`：API、MCP、消息处理和资料读取 / API, MCP, messaging and local data
 - `native/`、`workers/`：原生适配、语音及数据组件 / Native bridge, codecs and data workers
 - `contracts/`：[OpenAPI 契约 / OpenAPI contract](../contracts/openapi.json)

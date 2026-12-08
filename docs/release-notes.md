@@ -1,10 +1,10 @@
-# WeRC v1.2.14
+# WeRC v1.2.15
 
 适用于 Windows 10 1903 及以上 / Windows 11 x64。首次运行按全屏引导连接微信，可选授权 Bot；应用密码默认关闭。支持消息收发、资料浏览与导出、离线归档、语音转写及 HTTP / MCP 接入。
 
 ## 本版更新 / What's new
 
-- 私聊收到的微信引用卡片（49/57）可作为原生引用目标。HTTP 和 MCP 使用接收位置与卡片自身的完整服务器消息 ID。/ Native replies can quote an incoming private-chat quote card (49/57). HTTP and MCP use the receive position and the card's own full server message ID.
+- 第三方 Windows 前端可启动和停止官方 WeRC，查询版本与 API 就绪状态，并复用独立资料目录。首次授权仍在 WeRC 界面完成。 / Third-party Windows frontends can start and stop official WeRC, query its version and API readiness, and reuse a separate profile. Initial authorization takes place in WeRC.
 
 ## 兼容与使用限制
 

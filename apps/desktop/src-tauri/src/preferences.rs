@@ -305,8 +305,7 @@ pub(super) fn close_desktop(
     match action.as_str() {
         "tray" => window.hide().map_err(|_| AppError::internal()),
         "exit" => {
-            state.application.enable_api(false);
-            state.native_provider.disconnect(None)?;
+            state.shutdown()?;
             handle.exit(0);
             Ok(())
         }
@@ -318,8 +317,7 @@ pub(super) fn on_close(window: &tauri::Window) {
     match window.state::<PreferencesStore>().close_behavior().as_str() {
         "exit" => {
             let state = window.state::<DesktopState>();
-            state.application.enable_api(false);
-            let _ = state.native_provider.disconnect(None);
+            let _ = state.shutdown();
             window.app_handle().exit(0);
         }
         "ask" => {

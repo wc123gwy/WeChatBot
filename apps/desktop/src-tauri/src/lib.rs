@@ -19,6 +19,7 @@ mod outbox;
 mod preferences;
 mod profile_directory;
 mod save_dialog;
+mod service_stdio;
 mod special_records;
 mod startup;
 mod storage;
@@ -35,22 +36,12 @@ use tauri::{
 use werc_application::{Application, TokenValidity};
 use werc_domain::connection::{ClientBinding, ClientInstallation, DiscoveryReport, KeyStatus};
 use werc_domain::{Account, AppError, IssuedToken, TokenInfo};
+#[cfg(test)]
 use werc_infrastructure::SqliteRepository;
 use werc_wechat_win::WindowsWechatProvider;
 use werc_wechat_win::managed_messages::ManagedWindowsWechatProvider;
 
-struct DesktopState {
-    native_provider: Arc<ManagedWindowsWechatProvider>,
-    application: Arc<Application>,
-    repository: Arc<SqliteRepository>,
-    server: Mutex<ServerState>,
-    _instance_lock: std::fs::File,
-}
-#[derive(Default)]
-struct ServerState {
-    address: Option<String>,
-    shutdown: Option<tokio::sync::oneshot::Sender<()>>,
-}
+use werc_local_host::{LocalHost as DesktopState, WorkerEvent, lock_profile};
 #[derive(Serialize)]
 struct Bootstrap {
     status: werc_application::RuntimeStatus,
@@ -128,12 +119,7 @@ fn bootstrap(state: State<'_, DesktopState>) -> Result<Bootstrap, AppError> {
             .iter()
             .map(|a| state.application.key_status_local(&a.id))
             .collect::<Result<_, _>>()?,
-        api_address: state
-            .server
-            .lock()
-            .map_err(|_| AppError::internal())?
-            .address
-            .clone(),
+        api_address: state.api_address()?,
     })
 }
 async fn run_local<T: Send + 'static>(
@@ -587,58 +573,7 @@ async fn set_api_enabled(
     enabled: bool,
     port: u16,
 ) -> Result<(), AppError> {
-    let _work = state.application.begin_background_work()?;
-    if !enabled {
-        state.application.enable_api(false);
-        let mut server = state.server.lock().map_err(|_| AppError::internal())?;
-        if let Some(shutdown) = server.shutdown.take() {
-            let _ = shutdown.send(());
-        }
-        server.address = None;
-        return Ok(());
-    }
-    if port < 1024 {
-        return Err(AppError::new("INVALID_ARGUMENT", "端口需为 1024–65535"));
-    }
-    if state
-        .server
-        .lock()
-        .map_err(|_| AppError::internal())?
-        .address
-        .is_some()
-    {
-        return Err(AppError::new(
-            "API_ALREADY_RUNNING",
-            "请先停止 API 再更改端口",
-        ));
-    }
-    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
-        .await
-        .map_err(|_| AppError::new("PORT_UNAVAILABLE", "端口无法监听；未终止占用端口的其他程序"))?;
-    let address = format!(
-        "http://{}",
-        listener.local_addr().map_err(|_| AppError::internal())?
-    );
-    let (shutdown, receiver) = tokio::sync::oneshot::channel();
-    {
-        let mut server = state.server.lock().map_err(|_| AppError::internal())?;
-        if server.address.is_some() {
-            return Err(AppError::new("API_ALREADY_RUNNING", "API 已由另一请求启动"));
-        }
-        server.address = Some(address);
-        server.shutdown = Some(shutdown);
-    }
-    state.application.enable_api(true);
-    let application = state.application.clone();
-    tauri::async_runtime::spawn(async move {
-        if werc_http_api::serve(listener, application.clone(), receiver)
-            .await
-            .is_err()
-        {
-            application.enable_api(false);
-        }
-    });
-    Ok(())
+    state.configure_api(enabled, port).await
 }
 
 #[tauri::command]
@@ -649,16 +584,7 @@ fn finish_smoke(app: tauri::AppHandle, state: State<'_, DesktopState>) -> Result
     ) {
         return Err(AppError::new("FORBIDDEN", "正常构建不提供隔离测试退出入口"));
     }
-    state.application.enable_api(false);
-    if let Some(shutdown) = state
-        .server
-        .lock()
-        .map_err(|_| AppError::internal())?
-        .shutdown
-        .take()
-    {
-        let _ = shutdown.send(());
-    }
+    state.shutdown()?;
     app.exit(0);
     Ok(())
 }
@@ -671,22 +597,20 @@ fn show_main_window(app: &tauri::AppHandle) {
     }
 }
 
-fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let directory = profile_directory::selected(std::env::args_os().skip(1))?
-        .unwrap_or(app.path().app_local_data_dir()?);
-    std::fs::create_dir_all(&directory)?;
-    let instance_lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(directory.join("instance.lock"))?;
-    instance_lock.try_lock().map_err(|_| {
-        AppError::new(
-            "INSTANCE_ALREADY_RUNNING",
-            "此配置已有程序运行，请从托盘打开",
-        )
-    })?;
+fn initialize(
+    app: &tauri::AppHandle,
+    service_profile: Option<(std::path::PathBuf, std::fs::File)>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (directory, instance_lock) = if let Some(profile) = service_profile {
+        profile
+    } else {
+        let directory = match profile_directory::selected(std::env::args_os().skip(1))? {
+            Some(path) => path,
+            None => app.path().app_local_data_dir()?,
+        };
+        let lock = lock_profile(&directory)?;
+        (directory, lock)
+    };
     let locations = storage_location::Locations::open(directory, &app.state::<startup::Startup>())?;
     let directory = locations.data.clone();
     app.manage(locations);
@@ -699,22 +623,6 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
     app.manage(models::Models::default());
     app.manage(storage::StorageTasks::default());
     let live_verification = app.config().identifier == "local.werc.mon3trbot.liveverify";
-    let repository = Arc::new(if live_verification {
-        SqliteRepository::in_memory()?
-    } else {
-        SqliteRepository::open_with_migration_marker(&directory.join("state.sqlite3"), || {
-            updates::before_schema_commit().map_err(|_| {
-                AppError::new(
-                    "UPDATE_IO_FAILED",
-                    "无法记录结构升级状态，已取消本次结构升级",
-                )
-            })
-        })?
-    });
-    repository.purge_expired_audio()?;
-    repository.purge_expired_images()?;
-    repository.purge_expired_files()?;
-    repository.purge_expired_videos()?;
     let native_provider = match option_env!("WERC_SQLCIPHER_WORKER_SHA256") {
         Some(hash) => ManagedWindowsWechatProvider::with_live_reader(
             std::env::current_exe()?
@@ -725,17 +633,26 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
         ),
         None => ManagedWindowsWechatProvider::default(),
     };
-    let native_provider = Arc::new(if live_verification {
+    let native_provider = if live_verification {
         native_provider.with_live_window_limit(120)?
     } else {
         native_provider
-    });
-    let application = Arc::new(Application::new(
-        repository.clone(),
-        native_provider.clone(),
-    ));
-    application.recover_local_tasks()?;
-    application.recover_sends_local()?;
+    };
+    let database = directory.join("state.sqlite3");
+    let mut host = DesktopState::open(
+        instance_lock,
+        (!live_verification).then_some(database.as_path()),
+        native_provider,
+        || {
+            updates::before_schema_commit().map_err(|_| {
+                AppError::new(
+                    "UPDATE_IO_FAILED",
+                    "无法记录结构升级状态，已取消本次结构升级",
+                )
+            })
+        },
+    )?;
+    let application = host.application.clone();
     export_jobs::recover(&application)?;
     article_jobs::start(
         application.clone(),
@@ -749,15 +666,26 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
         app.config().identifier != "local.werc.mon3trbot.smoke",
         app.clone(),
     );
-    app.manage(DesktopState {
-        native_provider: native_provider.clone(),
-        application: application.clone(),
-        repository: repository.clone(),
-        server: Mutex::new(ServerState::default()),
-        _instance_lock: instance_lock,
-    });
+    let worker_handle = app.clone();
+    host.start_workers(
+        &tokio::runtime::Handle::current(),
+        move |event| match event {
+            WorkerEvent::Error(area, error) => diagnostics::record(&worker_handle, area, error),
+            WorkerEvent::Received(application, account) => {
+                notifications::received(&worker_handle, application, account);
+            }
+            WorkerEvent::TaskCompleted(elapsed) => {
+                notifications::task_finished(&worker_handle);
+                diagnostics::event(&worker_handle, "task", "TASK_COMPLETED", Some(elapsed));
+            }
+            WorkerEvent::SendProcessed(elapsed) => {
+                diagnostics::event(&worker_handle, "send", "SEND_PROCESSED", Some(elapsed));
+            }
+        },
+    );
+    let capture_provider = host.native_provider.clone();
     let capture_handle = app.clone();
-    let capture_provider = native_provider.clone();
+    app.manage(host);
     tauri::async_runtime::spawn(async move {
         let mut repaired_process = None;
         let mut failed_process = None;
@@ -808,210 +736,6 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
         }
     });
-    let recovery_application = application.clone();
-    let recovery_handle = app.clone();
-    let recovery_provider = native_provider.clone();
-    tauri::async_runtime::spawn(async move {
-        loop {
-            let worker = recovery_application.clone();
-            let handle = recovery_handle.clone();
-            let provider = recovery_provider.clone();
-            let _ = tauri::async_runtime::spawn_blocking(move || {
-                let Ok(_work) = worker.begin_background_work() else {
-                    return Ok(());
-                };
-                if let Some(account) = worker.current_connection_local()?.account_id {
-                    if provider.status().is_ok_and(|status| {
-                        status.connected && status.account_id.as_deref() == Some(account.as_str())
-                    }) {
-                        // Foreground reads take priority. BUSY is expected transient contention,
-                        // so the automatic worker silently yields and tries again next cycle.
-                        for result in [
-                            worker.discover_backfill_sources_local(&account),
-                            worker.step_backfill_local(&account).map(|_| ()),
-                        ] {
-                            if let Err(error) = result
-                                && !matches!(error.code.as_str(), "NATIVE_NOT_CONNECTED" | "BUSY")
-                            {
-                                diagnostics::record(&handle, "backfill", &error);
-                            }
-                        }
-                    }
-                    if let Err(error) = worker.step_message_preservation_local(&account) {
-                        diagnostics::record(&handle, "message-preservation", &error);
-                    }
-                    if let Err(error) = worker.step_moment_preservation_local(&account) {
-                        diagnostics::record(&handle, "moment-preservation", &error);
-                    }
-                }
-                Ok::<_, AppError>(())
-            })
-            .await;
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        }
-    });
-    let author_application = application.clone();
-    tauri::async_runtime::spawn(async move {
-        loop {
-            let worker = author_application.clone();
-            let result = tauri::async_runtime::spawn_blocking(move || {
-                let Ok(_work) = worker.begin_background_work() else {
-                    return Ok(false);
-                };
-                let Some(account) = worker.current_connection_local()?.account_id else {
-                    return Ok(false);
-                };
-                worker.step_receive_author_local(&account)
-            })
-            .await;
-            if !matches!(result, Ok(Ok(true))) {
-                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-            }
-        }
-    });
-    let receiver_application = application.clone();
-    let receiver_handle = app.clone();
-    tauri::async_runtime::spawn(async move {
-        loop {
-            let provider = native_provider.clone();
-            let receiver = receiver_application.clone();
-            let diagnostic_handle = receiver_handle.clone();
-            let _ = tauri::async_runtime::spawn_blocking(move || {
-                let Ok(_work) = receiver.begin_background_work() else {
-                    return;
-                };
-                if let Ok(status) = provider.status()
-                    && let Some(account) = status.account_id
-                {
-                    for _ in 0..16 {
-                        match receiver.receive_once_local(&account) {
-                            Ok(progress) => {
-                                let _ = provider.receive_progressed(&account);
-                                if progress.stored {
-                                    notifications::received(
-                                        &diagnostic_handle,
-                                        &receiver,
-                                        &account,
-                                    );
-                                }
-                                if !progress.acknowledged {
-                                    break;
-                                }
-                            }
-                            Err(e) => {
-                                diagnostics::record(&diagnostic_handle, "receive", &e);
-                                let _ = provider.receive_failed(&account, &e.code);
-                                break;
-                            }
-                        }
-                    }
-                }
-            })
-            .await;
-            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        }
-    });
-    let task_handle = app.clone();
-    let task_application = application.clone();
-    tauri::async_runtime::spawn(async move {
-        let mut cycle = 0u32;
-        loop {
-            let worker = task_application.clone();
-            let handle = task_handle.clone();
-            let _ = tauri::async_runtime::spawn_blocking(move || {
-                let Ok(_work) = worker.begin_background_work() else {
-                    return Ok(false);
-                };
-                let started = std::time::Instant::now();
-                let result = worker.run_local_task_once();
-                if matches!(result, Ok(true)) {
-                    notifications::task_finished(&handle);
-                    diagnostics::event(&handle, "task", "TASK_COMPLETED", Some(started.elapsed()));
-                }
-                if let Err(error) = &result {
-                    diagnostics::record(&handle, "task", error);
-                }
-                result
-            })
-            .await;
-            cycle = cycle.wrapping_add(1);
-            if cycle.is_multiple_of(300) {
-                let repository = repository.clone();
-                let worker = task_application.clone();
-                let _ = tauri::async_runtime::spawn_blocking(move || {
-                    let Ok(_work) = worker.begin_background_work() else {
-                        return Ok(());
-                    };
-                    repository.purge_expired_audio()?;
-                    repository.purge_expired_images()?;
-                    repository.purge_expired_files()?;
-                    repository.purge_expired_videos().map(|_| ())
-                })
-                .await;
-            }
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        }
-    });
-    let recent_receipt_application = application.clone();
-    tauri::async_runtime::spawn(async move {
-        loop {
-            recent_receipt_application.wait_for_recent_receipt().await;
-            let worker = recent_receipt_application.clone();
-            let _ = tauri::async_runtime::spawn_blocking(move || {
-                worker.reconcile_recent_receipt_local()
-            })
-            .await;
-        }
-    });
-    let receipt_application = application.clone();
-    tauri::async_runtime::spawn(async move {
-        let mut receipt_cursor: Option<(String, Option<i64>)> = None;
-        loop {
-            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-            let reconciler = receipt_application.clone();
-            let cursor = receipt_cursor.clone();
-            if let Ok(Ok(next)) = tauri::async_runtime::spawn_blocking(move || {
-                let Some(account) = reconciler.current_connection_local()?.account_id else {
-                    return Ok::<_, werc_domain::AppError>(None);
-                };
-                let before = cursor
-                    .filter(|(a, _)| a == &account)
-                    .and_then(|(_, position)| position);
-                let progress = reconciler.reconcile_receipt_page_local(&account, before)?;
-                Ok(Some((account, progress.next_cursor)))
-            })
-            .await
-            {
-                receipt_cursor = next;
-            }
-        }
-    });
-    let send_handle = app.clone();
-    tauri::async_runtime::spawn(async move {
-        loop {
-            let sender = application.clone();
-            let handle = send_handle.clone();
-            let send_result = tauri::async_runtime::spawn_blocking(move || {
-                let started = std::time::Instant::now();
-                let result = sender.run_send_once_local();
-                if matches!(result, Ok(true)) {
-                    diagnostics::event(&handle, "send", "SEND_PROCESSED", Some(started.elapsed()));
-                }
-                if let Err(error) = &result {
-                    diagnostics::record(&handle, "send", error);
-                }
-                result
-            })
-            .await;
-            if !matches!(send_result, Ok(Ok(true))) {
-                let _ = tokio::time::timeout(
-                    std::time::Duration::from_secs(1),
-                    application.wait_for_send(),
-                )
-                .await;
-            }
-        }
-    });
     let show = MenuItem::with_id(app, "show", "打开 WeRC", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "退出并停止 API", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show, &quit])?;
@@ -1032,8 +756,7 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => show_main_window(app),
             "quit" => {
-                app.state::<DesktopState>().application.enable_api(false);
-                let _ = app.state::<DesktopState>().native_provider.disconnect(None);
+                let _ = app.state::<DesktopState>().shutdown();
                 app.exit(0);
             }
             _ => {}
@@ -1048,22 +771,82 @@ fn initialize(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> 
     Ok(())
 }
 
+fn prepare_service_profile(
+    args: &[std::ffi::OsString],
+) -> Result<(std::path::PathBuf, std::fs::File), &'static str> {
+    if !service_stdio::pipes_available() {
+        return Err("SERVICE_PIPES_REQUIRED");
+    }
+    let directory = service_stdio::directory(args)?;
+    let lock = lock_profile(&directory).map_err(|error| {
+        if error.code == "INSTANCE_ALREADY_RUNNING" {
+            "INSTANCE_ALREADY_RUNNING"
+        } else {
+            "PROFILE_UNAVAILABLE"
+        }
+    })?;
+    Ok((directory, lock))
+}
+
 pub fn run() {
-    tauri::Builder::default()
+    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    let supervised = service_stdio::requested(&args);
+    let profile = if supervised {
+        match prepare_service_profile(&args) {
+            Ok(profile) => {
+                // WebView2 gives this environment setting precedence over its builder.
+                #[cfg(windows)]
+                // SAFETY: this runs before creating the desktop runtime or any workers.
+                unsafe {
+                    std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", profile.0.join("WebView2"));
+                }
+                Some(profile)
+            }
+            Err(code) => {
+                service_stdio::startup_error(code);
+                std::process::exit(1);
+            }
+        }
+    } else {
+        None
+    };
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::Updates::default())
-        .setup(|app| {
+        .setup(move |app| {
             app.manage(startup::Startup::default());
+            let config = &app.config().app.windows[0];
+            if app.get_webview_window(&config.label).is_none() {
+                let mut window = tauri::WebviewWindowBuilder::from_config(app, config)?;
+                if let Some((directory, _)) = &profile {
+                    let webview_directory = directory.join("WebView2");
+                    window = window.data_directory(webview_directory.clone());
+                    app.manage(service_stdio::Profile { webview_directory });
+                }
+                if let Err(error) = window.build() {
+                    if supervised {
+                        service_stdio::startup_error("DESKTOP_STARTUP_FAILED");
+                        std::process::exit(1);
+                    }
+                    return Err(error.into());
+                }
+            }
             let handle = app.handle().clone();
+            if supervised && service_stdio::start(handle.clone()).is_err() {
+                service_stdio::startup_error("SERVICE_START_FAILED");
+                std::process::exit(1);
+            }
             tauri::async_runtime::spawn_blocking(move || {
                 let started = std::time::Instant::now();
-                let result = initialize(&handle)
+                let result = initialize(&handle, profile)
                     .and_then(|_| {
-                        updates::signal_startup_result(true)?;
+                        if !supervised {
+                            updates::signal_startup_result(true)?;
+                        }
                         Ok(())
                     })
                     .map_err(|e| e.to_string());
-                if result.is_err() {
+                if result.is_err() && !supervised {
                     let _ = updates::signal_startup_result(false);
                 }
                 diagnostics::event(
@@ -1078,7 +861,7 @@ pub fn run() {
                 );
                 let ready = result.is_ok();
                 handle.state::<startup::Startup>().finish(result);
-                if ready {
+                if ready && !supervised {
                     updates::start_automatic(handle);
                 }
             });
@@ -1405,11 +1188,18 @@ pub fn run() {
             ];
             handler(invoke)
         })
-        .build(tauri::generate_context!())
-        .expect("WeRC 桌面初始化失败")
-        .run(|handle, event| {
-            if matches!(event, tauri::RunEvent::Exit) {
-                diagnostics::event(handle, "lifecycle", "EXITED", None);
-            }
-        });
+        .build(tauri::generate_context!());
+    let app = match app {
+        Ok(app) => app,
+        Err(_) if supervised => {
+            service_stdio::startup_error("DESKTOP_STARTUP_FAILED");
+            std::process::exit(1);
+        }
+        Err(error) => panic!("WeRC 桌面初始化失败: {error}"),
+    };
+    app.run(|handle, event| {
+        if matches!(event, tauri::RunEvent::Exit) {
+            diagnostics::event(handle, "lifecycle", "EXITED", None);
+        }
+    });
 }

@@ -56,7 +56,7 @@ fn display(
         let window = if let Some(w) = app.get_webview_window("notification") {
             w
         } else {
-            let Ok(w) = WebviewWindowBuilder::new(
+            let mut builder = WebviewWindowBuilder::new(
                 &app,
                 "notification",
                 WebviewUrl::App("index.html?notification=1".into()),
@@ -68,8 +68,11 @@ fn display(
             .always_on_top(true)
             .skip_taskbar(true)
             .focused(false)
-            .visible(false)
-            .build() else {
+            .visible(false);
+            if let Some(profile) = app.try_state::<service_stdio::Profile>() {
+                builder = builder.data_directory(profile.webview_directory.clone());
+            }
+            let Ok(w) = builder.build() else {
                 return;
             };
             w

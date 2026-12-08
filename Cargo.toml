@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
 exclude = ["vendor/mp4parse"]
-members = ["crates/domain", "crates/application", "crates/infrastructure", "crates/wechat-win", "crates/http-api", "crates/native-worker", "crates/data-reader", "crates/db-crypto", "apps/desktop/src-tauri"]
-default-members = ["crates/domain", "crates/application", "crates/infrastructure", "crates/wechat-win", "crates/http-api", "crates/native-worker"]
+members = ["crates/domain", "crates/application", "crates/infrastructure", "crates/wechat-win", "crates/http-api", "crates/local-host", "crates/native-worker", "crates/data-reader", "crates/db-crypto", "apps/desktop/src-tauri"]
+default-members = ["crates/domain", "crates/application", "crates/infrastructure", "crates/wechat-win", "crates/http-api", "crates/local-host", "crates/native-worker"]
 
 [profile.release]
 strip = "symbols"
@@ -10,7 +10,7 @@ debug = 0
 incremental = false
 
 [workspace.package]
-version = "1.2.14"
+version = "1.2.15"
 edition = "2024"
 publish = false
 
@@ -39,3 +39,4 @@ werc-application = { path = "crates/application" }
 werc-infrastructure = { path = "crates/infrastructure" }
 werc-wechat-win = { path = "crates/wechat-win" }
 werc-http-api = { path = "crates/http-api" }
+werc-local-host = { path = "crates/local-host" }

@@ -386,6 +386,12 @@ pub(super) async fn install_update(
     app: tauri::AppHandle,
     state: State<'_, Updates>,
 ) -> AppResult<UpdateStatus> {
+    if app.try_state::<service_stdio::Profile>().is_some() {
+        return Err(error(
+            "UPDATE_EXTERNAL_HOST",
+            "请在启动 WeRC 的前端停止服务后更新程序",
+        ));
+    }
     let target = update_target()
         .ok_or_else(|| error("UPDATE_NOT_CONFIGURED", "当前程序目录不支持自动更新"))?;
     let (update, package) = {

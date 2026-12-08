@@ -12,6 +12,48 @@
 
 `GET /api/v1/connections` 返回本地当前资料槽位；其中 `identity_verified` 在契约中固定为 `false`，不是实时微信登录验证结果。不要据此判定原生通道一定未连接；具体操作仍由当前原生连接、能力与接口结果核验。
 
+## Windows 前端托管 WeRC
+
+WeRC v1.2.15 起支持从其他 Windows 前端启动官方桌面宿主。在登录微信的 Windows 用户会话里运行 `werc-desktop.exe --service-stdio --data-directory <资料目录>`，并为子进程重定向 stdin 和 stdout。每个前端应选择自己的资料目录，后续使用同一路径。首次在 WeRC 界面完成设置并授权 API，将签发的令牌保存到客户端。启用了应用锁的资料需要通过 WeRC 界面解锁。
+
+stdin 接受一行一个命令，stdout 返回一行一个 UTF-8 JSON。按顺序发送 `status` 查询状态，或用 `show` 打开官方窗口并查询状态。每个响应包含 `protocol: 1`、`version` 和 `state`。
+
+| 状态 | 含义 |
+| --- | --- |
+| `starting` | 正在初始化资料 |
+| `waiting_for_unlock` | 启动 API 前需解锁 |
+| `waiting_for_api` | 等待在 WeRC 界面完成设置或启动 API |
+| `ready` | 回环监听已开启，响应包含 `api_address` |
+| `failed` / `error` | 启动失败或命令失败，响应包含 `code` |
+| `stopping` | 已收到停止命令，请等待进程退出 |
+
+示例使用 .NET 8 或 PowerShell 7：
+
+```powershell
+$start = [System.Diagnostics.ProcessStartInfo]::new('C:\Apps\WeRC\werc-desktop.exe')
+$start.UseShellExecute = $false
+$start.RedirectStandardInput = $true
+$start.RedirectStandardOutput = $true
+$start.ArgumentList.Add('--service-stdio')
+$start.ArgumentList.Add('--data-directory')
+$start.ArgumentList.Add((Join-Path $env:LOCALAPPDATA 'MyFrontend\WeRC'))
+$werc = [System.Diagnostics.Process]::Start($start)
+
+$werc.StandardInput.WriteLine('status')
+$state = $werc.StandardOutput.ReadLine() | ConvertFrom-Json
+$state
+
+# 在客户端存续期间持有 $werc，并按需查询 status。
+# 退出客户端时执行以下命令。
+$werc.StandardInput.WriteLine('stop')
+$null = $werc.StandardOutput.ReadLine()
+$werc.WaitForExit()
+```
+
+子进程 stdin 关闭也会触发停止。同一资料目录只能由一个实例使用，重复启动返回 `INSTANCE_ALREADY_RUNNING`。受托管实例由启动它的前端负责更新，更新前先正常停止。
+
+`ready` 后可用 `GET /health` 检查 HTTP 服务，再用原有令牌查询 `GET /api/v1/capabilities`（需 `capabilities:read`），或用已配置的 MCP 能力查询。微信登录和原生能力以接口结果为准。生命周期管道只返回状态、版本、回环地址或错误码。
+
 ## 发送与结果
 
 `POST /api/v1/messages/send-text`，Authorization 使用 Bearer 令牌，Idempotency-Key 为16–128个可见ASCII字符。JSON为 `{"account_id":"配置中的账号ID","username":"精确微信账号或群ID","text":"消息内容","wait_seconds":0}`。username是精确标识，不根据昵称猜目标。Bot授权路径自动准备目标、持久保存并批准排队，桌面无需再点击。

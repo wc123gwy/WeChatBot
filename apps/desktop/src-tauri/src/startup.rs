@@ -1,5 +1,8 @@
 use super::*;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    Condvar,
+    atomic::{AtomicBool, Ordering},
+};
 #[derive(Clone, Serialize)]
 pub(super) struct Progress {
     pub phase: String,
@@ -10,6 +13,7 @@ pub(super) struct Progress {
 pub(super) struct Startup {
     value: Mutex<Progress>,
     cancel: AtomicBool,
+    finished: Condvar,
 }
 impl Default for Startup {
     fn default() -> Self {
@@ -21,6 +25,7 @@ impl Default for Startup {
                 error: None,
             }),
             cancel: AtomicBool::new(false),
+            finished: Condvar::new(),
         }
     }
 }
@@ -46,6 +51,16 @@ impl Startup {
             Ok(())
         }
     }
+    pub fn snapshot(&self) -> Result<Progress, AppError> {
+        Ok(self.value.lock().map_err(|_| AppError::internal())?.clone())
+    }
+    pub fn wait_for_finish(&self) {
+        if let Ok(progress) = self.value.lock() {
+            drop(self.finished.wait_while(progress, |p| {
+                !matches!(p.phase.as_str(), "ready" | "failed")
+            }));
+        }
+    }
     pub fn finish(&self, result: Result<(), String>) {
         if let Ok(mut p) = self.value.lock() {
             match result {
@@ -55,16 +70,13 @@ impl Startup {
                     p.error = Some(e)
                 }
             }
+            self.finished.notify_all();
         }
     }
 }
 #[tauri::command]
 pub(super) fn startup_status(state: State<'_, Startup>) -> Result<Progress, AppError> {
-    Ok(state
-        .value
-        .lock()
-        .map_err(|_| AppError::internal())?
-        .clone())
+    state.snapshot()
 }
 #[tauri::command]
 pub(super) fn cancel_startup_migration(state: State<'_, Startup>) -> Result<(), AppError> {
