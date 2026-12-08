@@ -61,67 +61,54 @@ struct Bootstrap {
 
 #[tauri::command]
 fn bootstrap(state: State<'_, DesktopState>) -> Result<Bootstrap, AppError> {
+    let application = &state.application;
+    let status = application.status();
+    let current_connection = application.current_connection_local()?;
+    let accounts = application.accounts_local()?;
+    let mut history_sources = Vec::new();
+    let mut audio_assets = Vec::new();
+    let mut image_assets = Vec::new();
+    let mut file_assets = Vec::new();
+    let mut operations = Vec::new();
+    let mut key_statuses = Vec::with_capacity(accounts.len());
+    for account in &accounts {
+        history_sources.extend(application.history_sources_local(&account.id)?);
+        audio_assets.extend(application.audio_assets_local(&account.id)?);
+        image_assets.extend(application.image_assets_local(&account.id)?);
+        file_assets.extend(application.file_assets_local(&account.id)?);
+        operations.extend(application.operations_local(&account.id)?);
+        key_statuses.push(application.key_status_local(&account.id)?);
+    }
     Ok(Bootstrap {
-        status: state.application.status(),
-        current_connection: state.application.current_connection_local()?,
-        history_sources: state
-            .application
-            .accounts_local()?
-            .iter()
-            .map(|a| state.application.history_sources_local(&a.id))
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .collect(),
-        audio_assets: state
-            .application
-            .accounts_local()?
-            .iter()
-            .map(|a| state.application.audio_assets_local(&a.id))
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .collect(),
-        image_assets: state
-            .application
-            .accounts_local()?
-            .iter()
-            .map(|a| state.application.image_assets_local(&a.id))
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .collect(),
-        file_assets: state
-            .application
-            .accounts_local()?
-            .iter()
-            .map(|a| state.application.file_assets_local(&a.id))
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .collect(),
-        operations: state
-            .application
-            .accounts_local()?
-            .iter()
-            .map(|a| state.application.operations_local(&a.id))
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .collect(),
-        accounts: state.application.accounts_local()?,
-        tokens: state.application.tokens_local()?,
-        capabilities: state.application.capabilities(),
-        bindings: state.application.bindings_local()?,
-        key_statuses: state
-            .application
-            .accounts_local()?
-            .iter()
-            .map(|a| state.application.key_status_local(&a.id))
-            .collect::<Result<_, _>>()?,
+        status,
+        current_connection,
+        accounts,
+        history_sources,
+        audio_assets,
+        image_assets,
+        file_assets,
+        operations,
+        key_statuses,
+        tokens: application.tokens_local()?,
+        capabilities: application.capabilities(),
+        bindings: application.bindings_local()?,
         api_address: state.api_address()?,
     })
 }
+#[derive(Serialize)]
+struct ResumeConnectionStatus {
+    current_connection: werc_domain::current::CurrentConnection,
+    api_enabled: bool,
+}
+
+#[tauri::command]
+fn resume_connection_status(state: State<'_, DesktopState>) -> Result<ResumeConnectionStatus, AppError> {
+    Ok(ResumeConnectionStatus {
+        current_connection: state.application.current_connection_local()?,
+        api_enabled: state.api_address()?.is_some(),
+    })
+}
+
 async fn run_local<T: Send + 'static>(
     state: State<'_, DesktopState>,
     operation: impl FnOnce(&Application) -> Result<T, AppError> + Send + 'static,
@@ -613,7 +600,6 @@ fn initialize(
     };
     let locations = storage_location::Locations::open(directory, &app.state::<startup::Startup>())?;
     let directory = locations.data.clone();
-    app.manage(locations);
     app.manage(preferences::PreferencesStore::open(directory.clone())?);
     app.manage(diagnostics::Diagnostics::new(directory.clone()));
     diagnostics::install_panic_hook(app.clone());
@@ -685,6 +671,7 @@ fn initialize(
     );
     let capture_provider = host.native_provider.clone();
     let capture_handle = app.clone();
+    app.manage(locations);
     app.manage(host);
     tauri::async_runtime::spawn(async move {
         let mut repaired_process = None;
@@ -1027,6 +1014,7 @@ pub fn run() {
                 library::capture_names_refresh,
                 library::transcribe_audio,
                 bootstrap,
+                resume_connection_status,
                 native::native_status,
                 native::native_processes,
                 native::native_live_prepare,

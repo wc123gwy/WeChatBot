@@ -345,9 +345,18 @@ impl SqliteRepository {
             ));
         }
         let c = self.connection()?;
-        let mut statement=c.prepare("SELECT rowid,id FROM send_outbox WHERE account_id=?1 AND (?2 IS NULL OR rowid<?2) AND (?4=0 OR state IN ('unknown','server_accepted')) ORDER BY rowid DESC LIMIT ?3").map_err(|_|AppError::internal())?;
+        let query = if pending {
+            "SELECT rowid,id FROM send_outbox
+             WHERE account_id=?1 AND rowid<=?2 AND state IN ('unknown', 'server_accepted')
+             ORDER BY rowid DESC LIMIT ?3"
+        } else {
+            "SELECT rowid,id FROM send_outbox
+             WHERE account_id=?1 AND rowid<=?2 ORDER BY rowid DESC LIMIT ?3"
+        };
+        let upper_rowid = before.map_or(i64::MAX, |rowid| rowid - 1);
+        let mut statement = c.prepare(query).map_err(|_| AppError::internal())?;
         let mut ids = statement
-            .query_map(params![account, before, limit + 1, pending], |r| {
+            .query_map(params![account, upper_rowid, limit + 1], |r| {
                 Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
             })
             .map_err(|_| AppError::internal())?

@@ -575,6 +575,27 @@ async fn native_position_quotes_bind_exact_group_and_private_sources() {
         ]
     );
     assert_eq!(f.reader.plain_send_calls.load(Ordering::SeqCst), 0);
+    f.reader.context.lock().unwrap().identity_verified = false;
+    let retry = private_request(private, private_card, private_card_server);
+    let (status, replay) = request(&f.account, retry.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{replay}");
+    assert_eq!(replay["data"]["state"], "unknown");
+    assert_eq!(
+        replay["data"]["metadata"]["id"],
+        result["data"]["metadata"]["id"]
+    );
+    let mut bad_id = retry.clone();
+    bad_id["server_id"] = json!(nested_id);
+    let (_, invalid) = request(&f.account, bad_id).await;
+    assert_eq!(invalid["error"]["code"], "QUOTE_SOURCE_IDENTITY_MISMATCH");
+    let mut fresh = retry;
+    fresh["idempotency_key"] = json!("owned-observed-quote-offline");
+    let (_, unavailable) = request(&f.account, fresh).await;
+    assert_eq!(
+        unavailable["error"]["code"], "IDENTITY_UNVERIFIED",
+        "{unavailable}"
+    );
+    f.reader.context.lock().unwrap().identity_verified = true;
     f.reader.context.lock().unwrap().sender_id = "different-login".into();
     let (_, invalid) = request(
         &f.account,

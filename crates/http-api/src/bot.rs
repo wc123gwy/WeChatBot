@@ -115,6 +115,7 @@ pub(super) async fn message_stream(
     principal.require_account(&query.account_id)?;
     let mut cursor = resume_cursor(&headers, query.after)?;
     // Read/decrypt off the async executor, both on initial connection and every page.
+    let shutdown = state.listener_shutdown.clone();
     let stream = async_stream::stream! {
         let mut last_gap = None;
         loop {
@@ -169,11 +170,13 @@ pub(super) async fn message_stream(
             }
         }
     };
-    Ok(Sse::new(stream).keep_alive(
-        KeepAlive::new()
-            .interval(Duration::from_secs(10))
-            .text("keep-alive"),
-    ))
+    Ok(
+        Sse::new(finish_on_listener_stop(stream, shutdown)).keep_alive(
+            KeepAlive::new()
+                .interval(Duration::from_secs(10))
+                .text("keep-alive"),
+        ),
+    )
 }
 
 #[cfg(test)]

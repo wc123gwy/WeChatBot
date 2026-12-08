@@ -32,6 +32,7 @@ impl Application {
         )? {
             return Ok(existing);
         }
+        self.require_wechat_capability(p, account, "messages:send_image", "messages.send_image")?;
         self.prepare_client_target_if_needed(p, account, target)?;
         let draft = self.prepare_image_send(&p.id, account, target, asset_id, key)?;
         self.finish_client_send(p, draft)

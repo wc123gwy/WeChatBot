@@ -306,20 +306,18 @@ fn tick(app: &Application, downloads: &Path, allow_live: bool) -> AppResult<bool
                     }
                 };
                 let id = run.id.clone();
-                let result = execute(app, &account.id, run, downloads, allow_live);
-                {
-                    match result {
-                        Ok(()) => {
-                            app.finish_export_run_local(&account.id, &id, "succeeded", None)?;
-                        }
-                        Err(e) => {
-                            let state = if e.code == "QUERY_CANCELED" {
-                                "canceled"
-                            } else {
-                                "failed"
-                            };
-                            app.finish_export_run_local(&account.id, &id, state, Some(e))?;
-                        }
+                match execute(app, &account.id, run, downloads, allow_live) {
+                    Ok(()) => {
+                        app.finish_export_run_local(&account.id, &id, "succeeded", None)?;
+                    }
+                    Err(e) if e.code == "BUSY" => continue,
+                    Err(e) => {
+                        let state = if e.code == "QUERY_CANCELED" {
+                            "canceled"
+                        } else {
+                            "failed"
+                        };
+                        app.finish_export_run_local(&account.id, &id, state, Some(e))?;
                     }
                 }
                 return Ok(true);

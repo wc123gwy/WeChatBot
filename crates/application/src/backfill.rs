@@ -747,8 +747,14 @@ impl Application {
                 if matches!(e.code.as_str(), "BUSY" | "CANCELED" | "CONNECTION_CHANGED") {
                     return Err(e);
                 }
+                if e.code == "CURSOR_STALE" && source.after.is_some() {
+                    // Revisit the current window if its anchor was edited or removed.
+                    source.after = None;
+                    source.retry_at = 0;
+                } else {
+                    source.retry_at = now + INTERVAL;
+                }
                 source.error = Some(e.code);
-                source.retry_at = now + INTERVAL;
             }
         }
         let result = status(Some(&state));

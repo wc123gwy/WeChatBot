@@ -12,8 +12,16 @@ export function useWorkbench() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const running = useRef(false);
+  const nextRefresh = useRef(0);
+  const appliedRefresh = useRef(0);
   const refresh = useCallback(async () => {
-    if (desktopAvailable) {setData(await command<Bootstrap>('bootstrap')); setLoaded(true);}
+    if (!desktopAvailable) return;
+    const sequence = ++nextRefresh.current;
+    const snapshot = await command<Bootstrap>('bootstrap');
+    if (sequence < appliedRefresh.current) return;
+    appliedRefresh.current = sequence;
+    setData(snapshot);
+    setLoaded(true);
   }, []);
   useEffect(() => { refresh().catch(e => setError(e.message)); }, [refresh]);
   const act = async (action?: () => Promise<unknown>) => {

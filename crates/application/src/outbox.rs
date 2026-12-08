@@ -25,6 +25,19 @@ impl Drop for ReceiptQueryPermit<'_> {
     }
 }
 
+enum SendCompletion {
+    Receipt(ProtectedReceipt),
+    Unknown(String),
+}
+
+pub(crate) struct PendingSendCompletion {
+    account: String,
+    outbox_id: String,
+    attempt: String,
+    native: bool,
+    completion: SendCompletion,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ApprovalProof {
@@ -370,6 +383,7 @@ impl Application {
         {
             return Ok(existing);
         }
+        self.require_wechat_capability(p, account, "messages:send_voice", "messages.send_voice")?;
         self.prepare_client_target_if_needed(p, account, target)?;
         let draft = self.prepare_voice_send(&p.id, account, target, asset_id, key)?;
         self.finish_client_send(p, draft)
@@ -723,9 +737,6 @@ impl Application {
         key: &str,
         content: ClientContent<'_>,
     ) -> AppResult<Option<SendStatus>> {
-        if !p.scopes.iter().any(|scope| scope == "messages:execute") {
-            return Ok(None);
-        }
         if !(16..=128).contains(&key.len()) || !key.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(AppError::new(
                 "INVALID_ARGUMENT",
@@ -953,11 +964,11 @@ impl Application {
             deadline_unix: status.approval_expires_at.ok_or_else(corrupt)?,
         })
     }
-    fn save_send_receipt(
+    fn protect_send_receipt(
         &self,
         status: &SendStatus,
         receipt: SendReceipt,
-    ) -> AppResult<SendStatus> {
+    ) -> AppResult<ProtectedReceipt> {
         if receipt.outbox_id != status.metadata.id
             || Some(receipt.attempt_id.as_str()) != status.attempt_id.as_deref()
             || receipt.context_digest != status.metadata.context_digest
@@ -976,23 +987,85 @@ impl Application {
             &protection("receipt", &status.metadata.account_id, &status.metadata.id),
             &bytes,
         )?;
+        if protected.is_empty() || protected.len() > 16384 {
+            return Err(AppError::new("INVALID_ARGUMENT", "回执保护数据超限"));
+        }
+        Ok(ProtectedReceipt {
+            outbox_id: receipt.outbox_id,
+            attempt_id: receipt.attempt_id,
+            context_digest: receipt.context_digest,
+            evidence: receipt.evidence,
+            protected,
+        })
+    }
+
+    fn save_send_receipt(
+        &self,
+        status: &SendStatus,
+        receipt: SendReceipt,
+    ) -> AppResult<SendStatus> {
         self.repository.record_send_receipt(
             &status.metadata.account_id,
-            &ProtectedReceipt {
-                outbox_id: receipt.outbox_id,
-                attempt_id: receipt.attempt_id,
-                context_digest: receipt.context_digest,
-                evidence: receipt.evidence,
-                protected,
-            },
+            &self.protect_send_receipt(status, receipt)?,
         )
     }
+
+    fn flush_send_completion(
+        &self,
+        pending: &mut Option<PendingSendCompletion>,
+    ) -> AppResult<Option<SendStatus>> {
+        let Some(write) = pending.as_ref() else {
+            return Ok(None);
+        };
+        let result = match &write.completion {
+            SendCompletion::Receipt(receipt) => {
+                self.repository.record_send_receipt(&write.account, receipt)
+            }
+            SendCompletion::Unknown(code) => self.repository.mark_send_unknown(
+                &write.account,
+                &write.outbox_id,
+                &write.attempt,
+                code,
+            ),
+        };
+        let saved = match result {
+            Ok(saved) => saved,
+            Err(error)
+                if matches!(
+                    error.code.as_str(),
+                    "INVALID_TRANSITION" | "RECEIPT_MISMATCH"
+                ) =>
+            {
+                let current = self
+                    .repository
+                    .send_status(&write.account, &write.outbox_id)?;
+                if current.state == SendState::Submitting
+                    && current.attempt_id.as_deref() == Some(write.attempt.as_str())
+                {
+                    return Err(error);
+                }
+                current
+            }
+            Err(error) if error.code == "OUTBOX_NOT_FOUND" => {
+                *pending = None;
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
+        if saved.state == SendState::Unknown && write.native {
+            self.watch_recent_receipt(&write.account, &write.outbox_id);
+        }
+        *pending = None;
+        Ok(Some(saved))
+    }
+
     pub fn execute_send_local(&self, account: &str, id: &str) -> AppResult<SendStatus> {
         let _work = self.begin_background_work()?;
-        let _guard = self
+        let mut pending = self
             .send_guard
             .try_lock()
             .map_err(|_| AppError::new("BUSY", "当前发送正在提交或回查"))?;
+        self.flush_send_completion(&mut pending)?;
         let ready = (|| {
             let status = self.repository.send_status(account, id)?;
             if status.state != SendState::Queued {
@@ -1208,30 +1281,31 @@ impl Application {
                 self.provider.submit_text(submission)
             }
         }));
-        let saved = match result {
-            Ok(Ok(receipt)) => match self.save_send_receipt(&status, receipt) {
-                Ok(value) => Ok(value),
-                Err(error) => {
-                    self.repository
-                        .mark_send_unknown(account, id, &attempt, &error.code)?;
-                    if payload.context.execution_mode == SendExecutionMode::Native {
-                        self.watch_recent_receipt(account, id);
-                    }
-                    return Err(error);
-                }
+        let (completion, invalid_receipt) = match result {
+            Ok(Ok(receipt)) => match self.protect_send_receipt(&status, receipt) {
+                Ok(receipt) => (SendCompletion::Receipt(receipt), None),
+                Err(error) => (SendCompletion::Unknown(error.code.clone()), Some(error)),
             },
-            Ok(Err(error)) => self
-                .repository
-                .mark_send_unknown(account, id, &attempt, &error.code),
-            Err(_) => {
-                self.repository
-                    .mark_send_unknown(account, id, &attempt, "PROVIDER_SUBMIT_PANIC")
-            }
-        }?;
-        if saved.state == SendState::Unknown
-            && payload.context.execution_mode == SendExecutionMode::Native
-        {
-            self.watch_recent_receipt(account, id);
+            Ok(Err(error)) => (SendCompletion::Unknown(error.code), None),
+            Err(_) => (
+                SendCompletion::Unknown("PROVIDER_SUBMIT_PANIC".into()),
+                None,
+            ),
+        };
+        // Keep the same completed attempt until the database is writable again.
+        // A retry here only persists its outcome, never calls the provider.
+        *pending = Some(PendingSendCompletion {
+            account: account.into(),
+            outbox_id: id.into(),
+            attempt,
+            native: payload.context.execution_mode == SendExecutionMode::Native,
+            completion,
+        });
+        let saved = self
+            .flush_send_completion(&mut pending)?
+            .ok_or_else(corrupt)?;
+        if let Some(error) = invalid_receipt {
+            return Err(error);
         }
         Ok(saved)
     }
@@ -1253,6 +1327,14 @@ impl Application {
         let Ok(_work) = self.begin_background_work() else {
             return Ok(false);
         };
+        {
+            let Ok(mut pending) = self.send_guard.try_lock() else {
+                return Ok(false);
+            };
+            if self.flush_send_completion(&mut pending)?.is_some() {
+                return Ok(true);
+            }
+        }
         let Some(status) = self.repository.next_queued_send()? else {
             return Ok(false);
         };

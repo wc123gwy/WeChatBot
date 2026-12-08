@@ -56,6 +56,7 @@ struct Reader {
     engine: Mutex<String>,
     salt: Mutex<[u8; 16]>,
     reads: AtomicUsize,
+    removed_filehelper_id: Mutex<Option<String>>,
     change: AtomicBool,
     wait: AtomicBool,
     body: Mutex<String>,
@@ -1114,7 +1115,17 @@ impl CapabilityProvider for Reader {
                 .as_ref()
                 .filter(|p| p.username == *username)
                 .and_then(|p| p.before.clone());
-            let window = self.read_live_conversation(
+            let removed_id = if *username == "filehelper" {
+                self.removed_filehelper_id.lock().unwrap().clone()
+            } else {
+                None
+            };
+            if let Some(id) = &removed_id
+                && before.as_ref().is_some_and(|anchor| &anchor.local_id == id)
+            {
+                return Err(AppError::new("CURSOR_STALE", "fixture anchor was removed"));
+            }
+            let mut window = self.read_live_conversation(
                 account,
                 database,
                 key,
@@ -1128,6 +1139,9 @@ impl CapabilityProvider for Reader {
                 },
                 cancel,
             )?;
+            if let Some(id) = removed_id {
+                window.rows.retain(|row| row.local_id != id);
+            }
             let remaining = LIVE_SEARCH_MAX_ROWS - result.rows.len();
             let more = window.has_older || window.rows.len() > remaining;
             result
@@ -2253,6 +2267,7 @@ impl Fixture {
             engine: Mutex::new("3".repeat(64)),
             salt: Mutex::new([0x42; 16]),
             reads: AtomicUsize::new(0),
+            removed_filehelper_id: Mutex::new(None),
             change: AtomicBool::new(false),
             wait: AtomicBool::new(false),
             body: Mutex::new("owned-live-text".into()),

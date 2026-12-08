@@ -1,7 +1,44 @@
 //! Line-framed STDIO relay to the running local service. Never retries requests.
 use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
+
+#[path = "../mcp_transport.rs"]
+mod transport;
+use transport::{MAX_RESPONSE_FRAME_BYTES, RESPONSE_QUOTA_MESSAGE};
+
 const MAX_LINE: u64 = 64 * 1024 * 1024;
+
+fn http_error(id: &Value, status: reqwest::StatusCode, body: Option<&Value>) -> Value {
+    let error = body.and_then(|body| body.get("error"));
+    let request_id = body.and_then(|body| body.get("request_id"));
+    let message = error
+        .and_then(|error| error.get("message"))
+        .and_then(Value::as_str)
+        .unwrap_or("本机MCP服务拒绝请求");
+    json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":message,
+        "data":{"http_status":status.as_u16(),"error":error,"request_id":request_id}}})
+}
+
+fn decode_response(
+    id: Option<&Value>,
+    status: reqwest::StatusCode,
+    bytes: &[u8],
+    max_frame_bytes: usize,
+) -> Result<Option<Value>, String> {
+    if bytes.len() >= max_frame_bytes {
+        let quota_error = json!({"error":{"code":"QUOTA_EXCEEDED",
+            "message":RESPONSE_QUOTA_MESSAGE,"retryable":false}});
+        return Ok(id.map(|id| http_error(id, status, Some(&quota_error))));
+    }
+    let value = serde_json::from_slice(bytes);
+    if !status.is_success() {
+        return Ok(id.map(|id| http_error(id, status, value.as_ref().ok())));
+    }
+    value
+        .map(Some)
+        .map_err(|_| "本机MCP服务未返回JSON响应".into())
+}
+
 fn run() -> Result<(), String> {
     let endpoint =
         std::env::var("WERC_MCP_URL").unwrap_or_else(|_| "http://127.0.0.1:5031/mcp".into());
@@ -70,23 +107,10 @@ fn run() -> Result<(), String> {
                     let status = response.status();
                     let mut bytes = Vec::new();
                     response
-                        .take(MAX_LINE * 2 + 1)
+                        .take(MAX_RESPONSE_FRAME_BYTES as u64)
                         .read_to_end(&mut bytes)
                         .map_err(|_| "MCP响应读取失败；没有重试")?;
-                    if bytes.len() as u64 > MAX_LINE * 2 {
-                        return Err("MCP响应过大，请缩小查询或通过HTTP下载".into());
-                    }
-                    let value: Value =
-                        serde_json::from_slice(&bytes).map_err(|_| "本机MCP服务未返回JSON响应")?;
-                    if !status.is_success() {
-                        return Ok(id.as_ref().map(|id| {
-                            let message = value.pointer("/error/message").and_then(Value::as_str)
-                                .unwrap_or("本机MCP服务拒绝请求");
-                            json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":message,
-                                "data":{"http_status":status.as_u16(),"error":value.get("error"),"request_id":value.get("request_id")}}})
-                        }));
-                    }
-                    Ok(Some(value))
+                    decode_response(id.as_ref(), status, &bytes, MAX_RESPONSE_FRAME_BYTES)
                 })();
                 match result {
                     Ok(v) => v,
@@ -113,6 +137,66 @@ fn run() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reqwest::StatusCode;
+
+    #[test]
+    fn plain_http_errors_keep_status_without_echoing_the_body() {
+        let id = json!("caller");
+        for status in [
+            StatusCode::BAD_REQUEST,
+            StatusCode::PAYLOAD_TOO_LARGE,
+            StatusCode::BAD_GATEWAY,
+        ] {
+            let error = decode_response(Some(&id), status, b"private body", 1024)
+                .unwrap()
+                .unwrap();
+            assert_eq!(error["id"], id);
+            assert_eq!(error["error"]["data"]["http_status"], status.as_u16());
+            assert!(error["error"]["data"]["error"].is_null());
+            assert!(!error.to_string().contains("private body"));
+        }
+        assert!(
+            decode_response(None, StatusCode::BAD_REQUEST, b"private body", 1024)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn structured_http_error_retains_error_and_request_identity() {
+        let body = br#"{"error":{"code":"READ_BUSY","message":"retry later","retryable":true},"request_id":"req-1"}"#;
+        let error = decode_response(Some(&json!(2)), StatusCode::TOO_MANY_REQUESTS, body, 1024)
+            .unwrap()
+            .unwrap();
+        let expected: Value = serde_json::from_slice(body).unwrap();
+        assert_eq!(error["error"]["data"]["error"], expected["error"]);
+        assert_eq!(error["error"]["data"]["request_id"], expected["request_id"]);
+        assert_eq!(error["error"]["message"], "retry later");
+    }
+
+    #[test]
+    fn response_limit_reserves_the_newline_and_preserves_request_id() {
+        let body = br#"{"jsonrpc":"2.0","id":1,"result":{}}"#;
+        let id = json!(1);
+        assert!(
+            decode_response(Some(&id), StatusCode::OK, body, body.len() + 1)
+                .unwrap()
+                .unwrap()["result"]
+                .is_object()
+        );
+        let error = decode_response(Some(&id), StatusCode::OK, body, body.len())
+            .unwrap()
+            .unwrap();
+        assert_eq!(error["id"], id);
+        assert_eq!(error["error"]["data"]["error"]["code"], "QUOTA_EXCEEDED");
+        assert_eq!(error["error"]["data"]["error"]["retryable"], false);
+    }
+}
+
 fn main() {
     if let Err(error) = run() {
         eprintln!("WeRC MCP: {error}");

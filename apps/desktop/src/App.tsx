@@ -25,7 +25,7 @@ import appIcon from '../src-tauri/icons/128x128.png';
 import { ConnectionEmpty } from './components/ConnectionEmpty';
 import { ModelManager } from './pages/ModelManager';
 import { FirstRun } from './pages/FirstRun';
-import { readFirstRun, saveFirstRun } from './lib/first-run';
+import { firstRunShouldOpen, saveFirstRun } from './lib/first-run';
 import { useConnectionResume, useNativeConnectionStatus } from './hooks/useConnectionResume';
 
 const navigation = [
@@ -52,9 +52,9 @@ function WorkbenchApp() {
   const { data, busy, error, setError, act } = workbench;
   const notice = useFeedbackPresence(error || null);
   const [page, setPage] = useState<Page>('history');
-  const [firstRun,setFirstRun]=useState(()=>desktopAvailable&&readFirstRun()!=='complete');
+  const [firstRun,setFirstRun]=useState(()=>desktopAvailable&&firstRunShouldOpen());
   const nativeStatus=useNativeConnectionStatus(data.current_connection.account_id,workbench.loaded&&!firstRun);
-  const resumeNotice=useConnectionResume(workbench.loaded&&!firstRun&&readFirstRun()==='complete',data,nativeStatus,workbench.refresh);
+  const resumeNotice=useConnectionResume(workbench.loaded&&!firstRun,data,nativeStatus,workbench.refresh);
   const [notificationTarget,setNotificationTarget]=useState<NotificationNavigation|null>(null);
   useEffect(()=>{if(!desktopAvailable)return;let alive=true,pending=false;const read=async()=>{if(pending)return;pending=true;try{const n=await command<NotificationNavigation|null>('take_notification_navigation');if(alive&&n){setNotificationTarget(n);setPage(n.page==='audio'?'audio':n.page==='library'?'library':'history');if(n.page!=='history')setToolsOpen(true);}}catch{/* Locked and closing windows leave navigation pending. */}finally{pending=false;}};void read();const timer=setInterval(()=>void read(),1000);return()=>{alive=false;clearInterval(timer);};},[]);
   const [toolsOpen,setToolsOpen]=useState(false),[guideOpen,setGuideOpen]=useState(guideShouldOpen);
@@ -67,7 +67,7 @@ function WorkbenchApp() {
   const needsConnection = data.accounts.length === 0 && ['history','outbox','audio','library'].includes(page);
 
   function startFirstRun(){saveFirstRun('wechat');setFirstRun(true);setGuideOpen(false);}
-  if(firstRun)return <><ClosePrompt/>{workbench.loaded?<FirstRun workbench={workbench} finish={(target,complete)=>{rememberGuide();setGuideOpen(false);setFirstRun(false);setPage(target);if(complete){try{localStorage.setItem('werc.chat.mode','live_window');}catch{/* Optional preference. */}}}}/>:<div className="first-run"><main><p role="status">正在准备首次设置…</p>{error&&<p role="alert">{error}</p>}</main></div>}</>;
+  if(firstRun)return <><ClosePrompt/>{workbench.loaded?<FirstRun workbench={workbench} finish={(target,complete)=>{if(!complete)saveFirstRun('dismissed');rememberGuide();setGuideOpen(false);setFirstRun(false);setPage(target);if(complete){try{localStorage.setItem('werc.chat.mode','live_window');}catch{/* Optional preference. */}}}}/>:<div className="first-run"><main><p role="status">正在准备首次设置…</p>{error&&<><p role="alert">{error}</p><button className="button" disabled={busy} onClick={()=>void act()}>重试</button></>}</main></div>}</>;
 
   return <div className="ef app-shell" data-workspace={page}>
     <ClosePrompt/><div className="ef-tri" aria-hidden="true"><i/><i/><i/></div>

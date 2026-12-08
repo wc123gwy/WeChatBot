@@ -623,3 +623,69 @@ async fn mcp_negotiation_read_boundary_and_send_share_the_same_queue() {
             .is_empty()
     );
 }
+
+#[test]
+fn retries_failed_completion_write_without_resubmitting_or_blocking_the_queue() {
+    for (mode, state, evidence, error_code) in [
+        (
+            0,
+            SendState::ServerAccepted,
+            SendEvidence::ServerAccepted,
+            None,
+        ),
+        (
+            2,
+            SendState::Unknown,
+            SendEvidence::Unknown,
+            Some("SYNTHETIC_ACK_LOST"),
+        ),
+    ] {
+        let f = Fixture::new();
+        let draft = f.draft("synthetic-completion-write-fault");
+        f.approve(&draft);
+        f.provider.mode.store(mode, Ordering::SeqCst);
+        let database = f.database();
+        database
+            .execute_batch(
+                "CREATE TRIGGER fail_completion BEFORE UPDATE OF state ON send_outbox
+                 WHEN OLD.state='submitting'
+                 BEGIN SELECT RAISE(ABORT, 'synthetic completion write failure'); END;",
+            )
+            .unwrap();
+
+        assert!(f.application.run_send_once_local().is_err());
+        let loading = || {
+            f.repository
+                .send_status(&f.account, &draft.metadata.id)
+                .unwrap()
+        };
+        let submitting = loading();
+        assert_eq!(submitting.state, SendState::Submitting);
+        assert!(submitting.attempt_id.is_some());
+        assert!(f.application.run_send_once_local().is_err());
+        assert_eq!(f.provider.calls.load(Ordering::SeqCst), 1);
+
+        database
+            .execute_batch("DROP TRIGGER fail_completion")
+            .unwrap();
+        assert!(f.application.run_send_once_local().unwrap());
+        let completed = loading();
+        assert_eq!(completed.attempt_id, submitting.attempt_id);
+        assert_eq!(completed.state, state);
+        assert_eq!(completed.evidence, Some(evidence));
+        assert_eq!(completed.error_code.as_deref(), error_code);
+        assert_eq!(f.provider.calls.load(Ordering::SeqCst), 1);
+        assert!(!f.application.run_send_once_local().unwrap());
+
+        let next = f.draft("synthetic-after-completion-fault");
+        f.approve(&next);
+        f.provider.mode.store(0, Ordering::SeqCst);
+        assert!(f.application.run_send_once_local().unwrap());
+        let next = f
+            .repository
+            .send_status(&f.account, &next.metadata.id)
+            .unwrap();
+        assert_eq!(next.state, SendState::ServerAccepted);
+        assert_eq!(f.provider.calls.load(Ordering::SeqCst), 2);
+    }
+}

@@ -140,12 +140,6 @@ pub(super) async fn send_image(
             AppError::new("INVALID_ARGUMENT", "需要有效的账号、目标、图片资产和幂等键").into(),
         );
     }
-    state.application.require_wechat_capability(
-        &principal,
-        &input.account_id,
-        "messages:send_image",
-        "messages.send_image",
-    )?;
     let key = key.ok_or_else(AppError::internal)?.to_owned();
     let secret = bearer(&headers)?.to_owned();
     let application = state.application.clone();

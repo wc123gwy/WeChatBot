@@ -18,7 +18,7 @@ import './first-run.css';
 const steps:FirstRunStep[]=['wechat','prepare','bot','done'];
 const names=['找到微信','准备连接','接入 Bot','开始使用'];
 export function FirstRun({workbench,finish}:{workbench:Workbench;finish:(page:'history'|'connect'|'api',complete:boolean)=>void}) {
-  const [step,setStep]=useState<FirstRunStep>(()=>{const saved=readFirstRun();return saved==='complete'?'wechat':saved;});
+  const [step,setStep]=useState<FirstRunStep>(()=>{const saved=readFirstRun();return saved==='complete'||saved==='dismissed'?'wechat':saved;});
   const [clients,setClients]=useState<ClientInstallation[]>([]),[choice,setChoice]=useState(''),[detected,setDetected]=useState(false);
   const [processes,setProcesses]=useState<number[]>([]),[pid,setPid]=useState('');
   const [busy,setBusy]=useState(false),[activity,setActivity]=useState(''),[error,setError]=useState('');
@@ -117,7 +117,7 @@ export function FirstRun({workbench,finish}:{workbench:Workbench;finish:(page:'h
         <p className="first-run-lead">打开电脑微信并登录，确认后自动连接。</p>
         {client?<div className="first-run-detection"><span className="field">检测到微信</span><strong>{client.product_name} <span>{client.version}</span></strong><span className="state-tag">{client.process_ids.length?'微信正在运行':'等待打开微信'}</span></div>:detected&&<p className="first-run-detection">{clients.length?'发现多个安装，请选择当前登录的微信。':'未发现微信，请先安装或在高级设置中选择。'}</p>}
         {clients.length>1&&<label className="first-run-field">当前微信<select aria-label="设置微信版本" value={choice} disabled={busy} onChange={e=>{setChoice(e.target.value);setProcesses([]);setPid('');}}><option value="">请选择</option>{clients.map(c=><option key={c.id} value={c.id}>{c.version} / {c.executable_path}</option>)}</select></label>}
-        {client&&!eligible&&<p className="error-notice" role="status">此版本的原生收发尚未适配。请手动安装分发包 vendor-installers/wechat 中的匹配版本，再重新检测。<HelpTip label="版本适配详情">{client.reason}。检测到版本不代表可用；连接时还会验证实际加载的 DLL 指纹。</HelpTip></p>}
+        {client&&!eligible&&<p className="error-notice" role="status">此版本的原生收发尚未适配。请自行安装支持的微信版本，再重新检测。<HelpTip label="版本适配详情">{client.reason}。检测到版本不代表可用；连接时还会验证实际加载的 DLL 指纹。</HelpTip></p>}
         {processes.length>1&&<label className="first-run-field">当前微信进程<select aria-label="设置微信进程" value={pid} disabled={busy} onChange={e=>setPid(e.target.value)}><option value="">请选择</option>{processes.map(p=><option key={p} value={p}>{p}</option>)}</select></label>}
         <div className="first-run-actions"><button className="button primary" disabled={busy||!eligible||!client?.process_ids.length} onClick={()=>void connect()}>已登录，自动连接<ArrowRight size={16}/></button><button className="button" disabled={busy} onClick={()=>void detect()}><RefreshCw size={16}/>重新检测</button><HelpTip label="自动连接会做什么">确认后自动登记本机标签、绑定客户端、核验登录身份，并只读准备聊天资料和保护密钥。无需导入全部历史；不会要求退出微信。首次打开只自动检测安装元数据。</HelpTip></div>
         <details><summary>高级设置</summary><label className="first-run-field">微信 EXE 路径<input aria-label="设置微信路径" value={manual} disabled={busy} onChange={e=>setManual(e.target.value)}/></label><button className="button" disabled={busy||!manual.trim()} onClick={()=>void task(async()=>{const item=await command<ClientInstallation>('inspect_client',{path:manual.trim()});setClients([item]);setChoice(item.id);setDetected(true);setProcesses([]);setPid('');})}>检查此客户端</button><button className="button" disabled={busy} onClick={()=>finish('connect',false)}>进入手工设置</button></details>

@@ -72,6 +72,41 @@ fn automatic_backfill_resumes_after_reconnect_and_preserves_source_identity() {
 }
 
 #[test]
+fn automatic_backfill_rewinds_stale_anchor_without_republishing_saved_rows() {
+    let f = Fixture::new();
+    f.prepare().unwrap();
+    let first = f.app.step_backfill_local(&f.account).unwrap();
+    let page = f.app.backfill_page_local(&f.account, 0, 1).unwrap();
+    let batch = &page.data[0];
+    let anchor = batch.rows.last().unwrap();
+    assert_eq!(anchor.username, "filehelper");
+    *f.reader.removed_filehelper_id.lock().unwrap() = Some(anchor.message.local_id.clone());
+
+    let stale = f.app.step_backfill_local(&f.account).unwrap();
+    assert_eq!(stale.errors, ["CURSOR_STALE"]);
+    assert_eq!(stale.pages, first.pages);
+    assert_eq!(stale.rows, first.rows);
+
+    let reopened = Application::new(f.repo.clone(), f.reader.clone());
+    let mut resumed = reopened.step_backfill_local(&f.account).unwrap();
+    assert!(resumed.errors.is_empty());
+    assert_eq!(resumed.rows, first.rows + 1);
+    let page = reopened
+        .backfill_page_local(&f.account, first.pages, 1)
+        .unwrap();
+    assert_eq!(page.data[0].from, batch.from);
+    assert_eq!(page.data[0].until, batch.until);
+    for _ in 0..12 {
+        if resumed.pending_sources == 0 {
+            break;
+        }
+        resumed = reopened.step_backfill_local(&f.account).unwrap();
+    }
+    assert_eq!(resumed.pending_sources, 0);
+    assert_eq!(resumed.rows, 500);
+}
+
+#[test]
 fn automatic_backfill_source_change_keeps_checkpoint_and_reports_error() {
     let f = Fixture::new();
     f.prepare().unwrap();

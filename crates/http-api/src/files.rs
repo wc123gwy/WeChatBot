@@ -221,12 +221,6 @@ pub(super) async fn send_file(
             AppError::new("INVALID_ARGUMENT", "需要有效的账号、目标、文件资产和幂等键").into(),
         );
     }
-    state.application.require_wechat_capability(
-        &principal,
-        &input.account_id,
-        "messages:send_file",
-        "messages.send_file",
-    )?;
     let key = key.ok_or_else(AppError::internal)?.to_owned();
     let secret = bearer(&headers)?.to_owned();
     let application = state.application.clone();
@@ -265,12 +259,6 @@ pub(super) async fn send_video(
             AppError::new("INVALID_ARGUMENT", "需要有效的账号、目标、视频资产和幂等键").into(),
         );
     }
-    state.application.require_wechat_capability(
-        &principal,
-        &input.account_id,
-        "messages:send_video",
-        "messages.send_video",
-    )?;
     let key = key.ok_or_else(AppError::internal)?.to_owned();
     let secret = bearer(&headers)?.to_owned();
     let application = state.application.clone();
@@ -338,12 +326,6 @@ pub(super) async fn send_emoticon(
             AppError::new("INVALID_ARGUMENT", "需要有效的账号、目标、表情资产和幂等键").into(),
         );
     }
-    state.application.require_wechat_capability(
-        &principal,
-        &input.account_id,
-        "messages:send_emoticon",
-        "messages.send_emoticon",
-    )?;
     let key = key.ok_or_else(AppError::internal)?.to_owned();
     let secret = bearer(&headers)?.to_owned();
     let application = state.application.clone();

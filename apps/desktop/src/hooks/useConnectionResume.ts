@@ -3,6 +3,7 @@ import {command,desktopAvailable,type Bootstrap} from '../lib/desktop';
 import {componentRepairHint,nativeConnectionErrorText,readResume} from '../lib/connection-resume';
 import type {NativeStatus} from '../pages/NativeConnection';
 
+type ResumeConnectionStatus = {current_connection:Bootstrap['current_connection'];api_enabled:boolean};
 type ResumeNotice = {accountId:string;message:string;kind:'connection'|'api'};
 const retryMs=5000;
 const retryMessages=new Map([
@@ -28,14 +29,14 @@ export function useConnectionResume(enabled:boolean,data:Bootstrap,nativeStatus:
       if(pending||saved?.accountId!==approvedAccount||saved.apiPort===null)return;
       pending=true;
       try{
-        const current=await command<Bootstrap>('bootstrap');
+        const current=await command<ResumeConnectionStatus>('resume_connection_status');
         const latest=readResume();
         if(!active||latest?.accountId!==approvedAccount||latest.apiPort!==saved.apiPort||
           current.current_connection.account_id!==approvedAccount||current.current_connection.selection_required)return;
-        if(!current.status.api_enabled){
+        if(!current.api_enabled){
           await command('set_api_enabled',{enabled:true,port:saved.apiPort});
-          await refresh();
         }
+        await refresh();
         if(active)setApiNotice(null);
       }catch(e){if(active)setApiNotice({accountId:approvedAccount,kind:'api',message:e instanceof Error?e.message:String(e)});}
       finally{pending=false;}
@@ -66,7 +67,7 @@ export function useConnectionResume(enabled:boolean,data:Bootstrap,nativeStatus:
         if(!preference())return;
         if(!status.connected&&saved.connect){
           if(!status.component_available){show(kind,componentRepairHint);return;}
-          const current=await command<Bootstrap>('bootstrap');
+          const current=await command<ResumeConnectionStatus>('resume_connection_status');
           if(current.current_connection.account_id!==accountId||current.current_connection.selection_required||!preference()?.connect)return;
           const ids=await command<number[]>('native_processes',{accountId});
           if(!preference()?.connect)return;

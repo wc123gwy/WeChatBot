@@ -30,6 +30,12 @@ impl Application {
         )? {
             return Ok(existing);
         }
+        self.require_wechat_capability(
+            p,
+            account,
+            "messages:send_emoticon",
+            "messages.send_emoticon",
+        )?;
         self.prepare_client_target_if_needed(p, account, target)?;
         let draft = self.prepare_emoticon_send(&p.id, account, target, asset_id, key)?;
         self.finish_client_send(p, draft)

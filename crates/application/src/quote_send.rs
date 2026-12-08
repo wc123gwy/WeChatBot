@@ -124,10 +124,6 @@ impl Application {
         if !source.valid() {
             return Err(source_identity_mismatch());
         }
-        let login = self.checked_send_context(account, "filehelper")?;
-        if login.0.sender_id != payload.sender_id {
-            return Err(source_identity_mismatch());
-        }
         if let Some(existing) = self.retry_client_send(
             p,
             account,
@@ -136,6 +132,10 @@ impl Application {
             crate::outbox::ClientContent::Quote(&input.text, &source.server_id),
         )? {
             return Ok(existing);
+        }
+        let login = self.checked_send_context(account, "filehelper")?;
+        if login.0.sender_id != payload.sender_id {
+            return Err(source_identity_mismatch());
         }
         if source.position.is_some() {
             self.verify_observed_quote_source(

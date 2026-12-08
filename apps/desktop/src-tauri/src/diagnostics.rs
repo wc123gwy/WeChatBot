@@ -25,6 +25,7 @@ fn valid_stage(stage: &str) -> bool {
             | "native-connection"
             | "send"
             | "task"
+            | "article-task"
             | "message-preservation"
             | "moment-preservation"
             | "lifecycle"
@@ -496,7 +497,7 @@ mod tests {
         assert_eq!(last["event_id"], 4);
         assert!(uuid::Uuid::parse_str(last["session_id"].as_str().unwrap()).is_ok());
         std::fs::write(log.directory.join(FILES[0]), vec![b' '; 1024 * 1024]).unwrap();
-        log.record("task", "TEST_FAILURE").unwrap();
+        log.record("article-task", "TEST_FAILURE").unwrap();
         assert_eq!(log.storage(true).unwrap().files, 2);
         assert!(log.record("private text", "TEST_FAILURE").is_err());
         assert!(log.record("receive", "private text").is_err());

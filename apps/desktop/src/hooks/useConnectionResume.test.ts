@@ -39,7 +39,7 @@ beforeEach(()=>{
   const status=()=>({component_available:component,connected:connected!==null,account_id:connected,error_code:null,scope:''});
   mock.command.mockReset().mockImplementation(async(name:string)=>{
     if(name==='native_status')return status();
-    if(name==='bootstrap')return data;
+    if(name==='resume_connection_status')return {current_connection:data.current_connection,api_enabled:data.status.api_enabled};
     if(name==='native_processes')return ids;
     if(name==='native_connect'){
       if(failure)throw Object.assign(new Error(failure),{code:failure});
@@ -95,6 +95,14 @@ describe('自动恢复原生连接',()=>{
     expect(mock.notices[0]?.message).toContain('原生组件不可用');
     expect(reconnect()).toHaveLength(0);
     expect(api()).toEqual([['set_api_enabled',{enabled:true,port:5031}]]);
+  });
+  it('刷新界面已由其他操作启动的 API 状态，不重复启动',async()=>{
+    const refresh=vi.fn(async()=>{});
+    mock.command.mockResolvedValueOnce({current_connection:data.current_connection,api_enabled:true});
+    useConnectionResume(true,data,null,refresh);
+    await wait();
+    expect(api()).toHaveLength(0);
+    expect(refresh).toHaveBeenCalledTimes(1);
   });
   it('待选择账号时不恢复 API；已授权账号确认后不受进程歧义阻挡',async()=>{
     data.current_connection.selection_required=true;

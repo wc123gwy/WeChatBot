@@ -1,5 +1,5 @@
-//! Product data relocation. The stable system directory owns the instance lock
-//! and locator; the selected directory never changes where this lock is acquired.
+//! Product data relocation. The stable profile owns the locator and its lock.
+//! A relocated store also needs its own instance lock.
 use super::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -30,6 +30,7 @@ pub(super) struct Locations {
     base: PathBuf,
     pub data: PathBuf,
     locator: Mutex<Locator>,
+    _data_lock: Option<fs::File>,
 }
 #[derive(Serialize)]
 pub(super) struct LocationStatus {
@@ -214,14 +215,20 @@ fn hash_file(path: &Path) -> AppResult<[u8; 32]> {
     }
     Ok(hash.finalize().into())
 }
-fn migrate(source: &Path, target: &Pending, progress: &startup::Startup) -> AppResult<()> {
+fn migrate(
+    source: &Path,
+    target: &Pending,
+    progress: &startup::Startup,
+) -> AppResult<(PathBuf, fs::File)> {
     let destination = checked_directory(&target.directory)?;
     if fs::read_to_string(destination.join(MARKER)).map_err(|_| io_error())? != target.id {
         return Err(AppError::new("STORAGE_OWNER", "目标目录标记不匹配，未迁移"));
     }
+    let destination_lock = lock_profile(&destination)?;
     // Each plan has a fresh private destination. Never merge with existing data.
     for entry in fs::read_dir(&destination).map_err(|_| io_error())? {
-        if entry.map_err(|_| io_error())?.file_name() != MARKER {
+        let name = entry.map_err(|_| io_error())?.file_name();
+        if name != MARKER && name != "instance.lock" {
             return Err(AppError::new(
                 "STORAGE_NOT_EMPTY",
                 "目标目录已含文件，原资料保留",
@@ -283,7 +290,7 @@ fn migrate(source: &Path, target: &Pending, progress: &startup::Startup) -> AppR
             &destination.join("state.sqlite3"),
         )?;
     }
-    Ok(())
+    Ok((destination, destination_lock))
 }
 impl Locations {
     // Called only after acquiring the stable instance.lock and before opening
@@ -304,14 +311,20 @@ impl Locations {
             }
             None => base.clone(),
         };
+        let mut data_lock = if data == base {
+            None
+        } else {
+            Some(lock_profile(&data)?)
+        };
         if let Some(pending) = locator.pending.take() {
             match migrate(&data, &pending, progress) {
-                Ok(()) => {
+                Ok((destination, destination_lock)) => {
                     locator.previous = Some(data.clone());
-                    locator.active = Some(pending.directory.clone());
+                    locator.active = Some(destination.clone());
                     locator.last_error = None;
                     save_locator(&base, &locator)?;
-                    data = pending.directory;
+                    data = destination;
+                    data_lock = Some(destination_lock);
                 }
                 Err(error) => {
                     locator.last_error = Some(format!(
@@ -329,6 +342,7 @@ impl Locations {
             base,
             data,
             locator: Mutex::new(locator),
+            _data_lock: data_lock,
         })
     }
     fn status(&self) -> AppResult<LocationStatus> {
@@ -457,6 +471,7 @@ mod tests {
     fn complete_store_migrates_and_reopens_without_touching_neighbors() {
         let f = Fixture::new();
         let base = f.base();
+        let _profile_lock = lock_profile(&base).unwrap();
         let repo = SqliteRepository::open(&base.join("state.sqlite3")).unwrap();
         let account = repo.register_account("自动化测试").unwrap();
         drop(repo);
@@ -499,7 +514,23 @@ mod tests {
         assert_eq!(fs::read(base.join("keep.txt")).unwrap(), b"neighbor");
         assert!(!dest.join("keep.txt").exists());
         assert!(base.join("state.sqlite3").exists());
-        assert_eq!(Locations::open(base, &progress).unwrap().data, dest);
+        assert_eq!(
+            lock_profile(&dest).unwrap_err().code,
+            "INSTANCE_ALREADY_RUNNING"
+        );
+        drop(migrated);
+        let direct = lock_profile(&dest).unwrap();
+        assert_eq!(
+            Locations::open(base.clone(), &progress).err().unwrap().code,
+            "INSTANCE_ALREADY_RUNNING"
+        );
+        drop(direct);
+        let reopened = Locations::open(base, &progress).unwrap();
+        assert_eq!(reopened.data, dest);
+        assert_eq!(
+            lock_profile(&dest).unwrap_err().code,
+            "INSTANCE_ALREADY_RUNNING"
+        );
     }
     #[test]
     fn pending_cancel_and_copy_cancel_keep_original() {
@@ -573,5 +604,31 @@ mod tests {
         .unwrap();
         assert!(Locations::open(base, &progress).is_err());
         assert!(!f.0.join("missing").exists());
+    }
+    #[test]
+    fn migration_keeps_original_when_destination_is_open_as_a_profile() {
+        let f = Fixture::new();
+        let base = f.base();
+        let _profile_lock = lock_profile(&base).unwrap();
+        fs::write(base.join("preferences.json"), b"{}").unwrap();
+        let progress = startup::Startup::default();
+        let locations = Locations::open(base.clone(), &progress).unwrap();
+        let pending = locations.plan(&f.0).unwrap().pending_directory.unwrap();
+        let destination = PathBuf::from(pending);
+        let _destination_lock = lock_profile(&destination).unwrap();
+        drop(locations);
+
+        let locations = Locations::open(base.clone(), &progress).unwrap();
+        assert_eq!(locations.data, base.canonicalize().unwrap());
+        assert!(
+            locations
+                .status()
+                .unwrap()
+                .last_error
+                .unwrap()
+                .contains("INSTANCE_ALREADY_RUNNING")
+        );
+        assert_eq!(fs::read(base.join("preferences.json")).unwrap(), b"{}");
+        assert!(!destination.join("preferences.json").exists());
     }
 }

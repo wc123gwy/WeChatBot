@@ -1,7 +1,15 @@
 //! Stateless Streamable HTTP MCP. Business policy belongs to the client.
 use super::*;
 use serde_json::Value;
+use std::io::{self, Write};
+
+#[path = "mcp_transport.rs"]
+mod transport;
+use transport::{MAX_RESPONSE_FRAME_BYTES, RESPONSE_QUOTA_MESSAGE};
+
 const VERSION: &str = "2025-06-18";
+const MAX_INLINE_TEXT_BYTES: usize = 1024 * 1024;
+const STRUCTURED_RESULT_HINT: &str = "完整结果见 structuredContent";
 
 struct Tool {
     name: &'static str,
@@ -280,6 +288,151 @@ fn rpc_error(id: Value, code: i32, message: &str) -> Response {
 fn rpc_result(id: Value, result: Value) -> Response {
     Json(json!({"jsonrpc":"2.0","id":id,"result":result})).into_response()
 }
+
+#[derive(serde::Serialize)]
+struct ToolReply<'a> {
+    jsonrpc: &'static str,
+    id: &'a Value,
+    result: ToolResult<'a>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolResult<'a> {
+    content: [TextContent<'a>; 1],
+    structured_content: &'a Value,
+    is_error: bool,
+}
+
+#[derive(serde::Serialize)]
+struct TextContent<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    text: &'a str,
+}
+
+fn bounded_json(value: &impl serde::Serialize, limit: usize) -> Option<Vec<u8>> {
+    struct Buffer {
+        bytes: Vec<u8>,
+        limit: usize,
+    }
+    impl Write for Buffer {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            if bytes.len() > self.limit - self.bytes.len() {
+                return Err(io::ErrorKind::FileTooLarge.into());
+            }
+            self.bytes.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut buffer = Buffer {
+        bytes: Vec::new(),
+        limit,
+    };
+    serde_json::to_writer(&mut buffer, value).ok()?;
+    Some(buffer.bytes)
+}
+
+fn tool_reply(id: Value, value: Value, is_error: bool, max_frame_bytes: usize) -> Response {
+    let inline_text =
+        bounded_json(&value, MAX_INLINE_TEXT_BYTES).and_then(|bytes| String::from_utf8(bytes).ok());
+    let mut envelope = ToolReply {
+        jsonrpc: "2.0",
+        id: &id,
+        result: ToolResult {
+            content: [TextContent {
+                kind: "text",
+                text: inline_text.as_deref().unwrap_or(STRUCTURED_RESULT_HINT),
+            }],
+            structured_content: &value,
+            is_error,
+        },
+    };
+    // Count the encoded envelope including JSON escaping and the STDIO newline.
+    let limit = max_frame_bytes - 1;
+    let bytes = bounded_json(&envelope, limit).or_else(|| {
+        inline_text.as_ref()?;
+        envelope.result.content[0].text = STRUCTURED_RESULT_HINT;
+        bounded_json(&envelope, limit)
+    });
+    if let Some(bytes) = bytes {
+        return ([(header::CONTENT_TYPE, "application/json")], bytes).into_response();
+    }
+
+    let error = json!({"error": AppError::new("QUOTA_EXCEEDED", RESPONSE_QUOTA_MESSAGE)});
+    rpc_result(
+        id,
+        json!({"content":[{"type":"text","text":error.to_string()}],"structuredContent":error,"isError":true}),
+    )
+}
+
+#[cfg(test)]
+mod reply_tests {
+    use super::*;
+
+    async fn json_body(response: Response) -> (usize, Value) {
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
+        let body = axum::body::to_bytes(response.into_body(), MAX_RESPONSE_FRAME_BYTES)
+            .await
+            .unwrap();
+        (body.len(), serde_json::from_slice(&body).unwrap())
+    }
+
+    #[tokio::test]
+    async fn small_tool_result_preserves_both_forms() {
+        let id = json!("call\n1");
+        let value = json!({"body": "plain\ntext"});
+        let (_, reply) = json_body(tool_reply(
+            id.clone(),
+            value.clone(),
+            false,
+            MAX_RESPONSE_FRAME_BYTES,
+        ))
+        .await;
+        assert_eq!(reply["id"], id);
+        assert_eq!(reply["result"]["content"][0]["text"], value.to_string());
+        assert_eq!(reply["result"]["structuredContent"], value);
+        assert_eq!(reply["result"]["isError"], false);
+    }
+
+    #[tokio::test]
+    async fn media_reply_carries_one_copy_and_accounts_for_json_escaping_and_newline() {
+        let id = json!("media\n1");
+        let value = json!({"body_hex": "ab".repeat(MAX_INLINE_TEXT_BYTES / 2)});
+        let (encoded_len, reply) = json_body(tool_reply(
+            id.clone(),
+            value.clone(),
+            false,
+            MAX_RESPONSE_FRAME_BYTES,
+        ))
+        .await;
+        assert_eq!(
+            reply["result"]["content"][0]["text"],
+            STRUCTURED_RESULT_HINT
+        );
+        assert_eq!(reply["result"]["structuredContent"], value);
+        let (exact_len, exact) = json_body(tool_reply(
+            id.clone(),
+            value.clone(),
+            false,
+            encoded_len + 1,
+        ))
+        .await;
+        assert_eq!(exact_len, encoded_len);
+        assert_eq!(exact, reply);
+        let (quota_len, quota) = json_body(tool_reply(id.clone(), value, false, encoded_len)).await;
+        assert_eq!(quota["id"], id);
+        assert_eq!(quota["result"]["isError"], true);
+        let error = &quota["result"]["structuredContent"]["error"];
+        assert_eq!(error["code"], "QUOTA_EXCEEDED");
+        assert_eq!(error["retryable"], false);
+        assert!(quota_len < encoded_len);
+    }
+}
+
 pub(super) async fn endpoint(
     State(state): State<ApiState>,
     headers: HeaderMap,
@@ -393,10 +546,7 @@ async fn handle(
                     }
                     Err(error) => (json!({"error":error.0}), true),
                 };
-                return rpc_result(
-                    id,
-                    json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":error}),
-                );
+                return tool_reply(id, value, error, MAX_RESPONSE_FRAME_BYTES);
             }
             let app = state.application.clone();
             let auth = secret.clone();
@@ -413,10 +563,7 @@ async fn handle(
                 Ok(v) => (v, false),
                 Err(e) => (json!({"error":e.0}), true),
             };
-            rpc_result(
-                id,
-                json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":error}),
-            )
+            tool_reply(id, value, error, MAX_RESPONSE_FRAME_BYTES)
         }
         _ => rpc_error(id, -32601, "Method not found"),
     }
@@ -577,12 +724,16 @@ async fn api_call(
     let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024 * 1024)
         .await
         .map_err(|_| AppError::new("QUOTA_EXCEEDED", "结果超过64MiB，请通过HTTP下载此媒体"))?;
-    let body = serde_json::from_slice::<Value>(&bytes).ok();
-    Ok(if let Some(body) = body {
-        json!({"status":status.as_u16(),"content_type":content_type,"body":body})
+    let mut result = json!({"status":status.as_u16(),"content_type":content_type});
+    if let Ok(body) = serde_json::from_slice::<Value>(&bytes) {
+        result["body"] = body;
     } else {
-        json!({"status":status.as_u16(),"content_type":content_type,"body_hex":hex::encode(bytes)})
-    })
+        if bytes.len() >= MAX_RESPONSE_FRAME_BYTES / 2 {
+            return Err(AppError::new("QUOTA_EXCEEDED", RESPONSE_QUOTA_MESSAGE).into());
+        }
+        result["body_hex"] = Value::String(hex::encode(bytes));
+    }
+    Ok(result)
 }
 fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, AppError> {
     serde_json::from_value(value).map_err(|_| AppError::new("INVALID_ARGUMENT", "工具参数无效"))
