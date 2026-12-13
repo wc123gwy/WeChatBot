@@ -50,7 +50,7 @@ impl NativeProfile {
                         | NativeFeature::ArticleHistory
                 ),
                 11 => true,
-                15 => matches!(
+                15 | 16 => matches!(
                     feature,
                     NativeFeature::Messaging
                         | NativeFeature::Quotes
@@ -180,6 +180,12 @@ pub const PROFILES: &[NativeProfile] = &[
         layout: 15,
         enabled: true,
     },
+    NativeProfile {
+        version: "4.2.1.52",
+        sha256: "b04de283da111be61df8ce5201a763d3b9dbf5f83e2bfecda0fca463dcbd4db3",
+        layout: 16,
+        enabled: true,
+    },
 ];
 
 /// Each feature is enabled independently for an exact verified core image.
@@ -188,7 +194,7 @@ pub fn settings_mask(version: &str, architecture: &str, sha256: &str) -> u32 {
         && PROFILES.iter().any(|p| {
             p.version == version
                 && p.sha256 == sha256
-                && (matches!(p.layout, 5 | 14 | 15) || p.sha256 == PROFILES[0].sha256)
+                && (matches!(p.layout, 5 | 14 | 15 | 16) || p.sha256 == PROFILES[0].sha256)
         })
     {
         7
@@ -387,13 +393,26 @@ mod tests {
             assert!(profile.supports(feature));
         }
         assert!(!profile.supports(NativeFeature::ArticleHistory));
+        let profile52 = PROFILES.iter().find(|p| p.layout == 16).unwrap();
+        for feature in [
+            NativeFeature::Messaging,
+            NativeFeature::Quotes,
+            NativeFeature::Mentions,
+            NativeFeature::MomentsPublish,
+            NativeFeature::FavoriteDownload,
+            NativeFeature::MomentsActions,
+            NativeFeature::MomentsReply,
+        ] {
+            assert!(profile52.supports(feature));
+        }
+        assert!(!profile52.supports(NativeFeature::ArticleHistory));
     }
     #[test]
     fn settings_are_selected_per_exact_build_independently_of_message_support() {
         for p in PROFILES {
             assert_eq!(
                 settings_mask(p.version, "x86_64", p.sha256),
-                if matches!(p.layout, 5 | 14 | 15) || p.sha256 == PROFILES[0].sha256 {
+                if matches!(p.layout, 5 | 14 | 15 | 16) || p.sha256 == PROFILES[0].sha256 {
                     7
                 } else {
                     0

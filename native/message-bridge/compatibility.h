@@ -4,8 +4,9 @@
 #include <string>
 
 // These are two variants of the same native layout, not arbitrary patches.
-enum class CoreVariant { WeChat42111, WeChat42053, Unsupported, Original, AntiRecall, WeChat42052, WeChat42013, WeChat4209, WeChat42012, WeChat411550, WeChat411553, WeChat41137, WeChat411310, WeChat41159 };
+enum class CoreVariant { WeChat42152, WeChat42111, WeChat42053, Unsupported, Original, AntiRecall, WeChat42052, WeChat42013, WeChat4209, WeChat42012, WeChat411550, WeChat411553, WeChat41137, WeChat411310, WeChat41159 };
 inline CoreVariant core_variant(const char* sha256) {
+    if (!std::strcmp(sha256,"b04de283da111be61df8ce5201a763d3b9dbf5f83e2bfecda0fca463dcbd4db3")) return CoreVariant::WeChat42152;
     if (!std::strcmp(sha256,"e1d01a986b4f23288847b684e9fceb3e1bda873231ae856bb365db5d0bd02bd5")) return CoreVariant::WeChat42111;
     if (!std::strcmp(sha256,"ac6b174d98ee1b69e95c99a7a39c3197c8c167b7c6d32f5b72c7a7659c104825")) return CoreVariant::WeChat42053;
     if (!std::strcmp(sha256,"d733489eea0b62af77e1aa61ba645cd941583d2a64fb2d7572da818d285f8d84")) return CoreVariant::WeChat42052;

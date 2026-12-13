@@ -9,6 +9,7 @@ struct CoreBuild {
     uint32_t settings_mask = 0;
 };
 static constexpr CoreBuild core_builds[] = {
+    {16, 211798576ull, 0x6b1673e7, 0xca7d000, {0xb0,0x4d,0xe2,0x83,0xda,0x11,0x1b,0xe6,0x1d,0xf8,0xce,0x52,0x01,0xa7,0x63,0xd3,0xb9,0xdb,0xf5,0xf8,0x3e,0x2b,0xfe,0xcd,0xa0,0xfc,0xa4,0x63,0xdc,0xbd,0x4d,0xb3}, 7},
     {15, 205896232ull, 0x6b069ab7, 0xc4d3000, {0xe1,0xd0,0x1a,0x98,0x6b,0x4f,0x23,0x28,0x88,0x47,0xb6,0x84,0xe9,0xfc,0xeb,0x3e,0x1b,0xda,0x87,0x32,0x31,0xae,0x85,0x6b,0xb3,0x65,0xdb,0x5d,0x0b,0xd0,0x2b,0xd5}, 7},
 
     {14, 204154920ull, 0x6af43d25, 0xc32a000, {0xac,0x6b,0x17,0x4d,0x98,0xee,0x1b,0x69,0xe9,0x5c,0x99,0xa7,0xa3,0x9c,0x31,0x97,0xc8,0xc1,0x67,0xb7,0xc6,0xd3,0x2f,0x5b,0x72,0xc7,0xa7,0x65,0x9c,0x10,0x48,0x25}, 7},
@@ -40,6 +41,10 @@ static constexpr CoreBuild core_builds[] = {
 static volatile LONG core_profile_id = 0;
 // Feature validation is independent of the general messaging layout.
 static volatile LONG core_settings_mask = 0;
+static bool core_is_421() {
+    const LONG profile = InterlockedCompareExchange(&core_profile_id, 0, 0);
+    return profile == 15 || profile == 16;
+}
 static bool core_size_supported(uint64_t bytes) {
     for (const auto& build: core_builds) if (build.bytes == bytes) return true;
     return false;
@@ -606,6 +611,107 @@ static uintptr_t core_rva(uintptr_t legacy) {
         case 0x54b02f0: return 0x5638730;
         default: return 0;
     }}
+    if (profile == 16) { switch (legacy) {
+        case 0x93ff9d8: return 0x9ba39d8;
+        case 0x9400128: return 0x9ba3e28;
+        case 0x2ff76c0: return 0x30aa590;
+        case 0x2ff8bc0: return 0x30aba90;
+        case 0x2ff9090: return 0x30abf60;
+        case 0x2ffb740: return 0x30ae530;
+        case 0x43093f0: return 0x449f580;
+        case 0x2fd0fa0: return 0x3089980;
+        case 0x932ce68: return 0x9abf278;
+        case 0x5639460: return 0x59d81a0;
+        case 0x8d81418: return 0x94d76c8;
+        case 0x98330b8: return 0xa0703d8;
+        case 0xb73c5b0: return 0xc0a9a70;
+        case 0x93fbe78: return 0x9ba1078;
+        case 0x8fbfd68: return 0x9725748;
+        case 0x74ac910: return 0x7b42448;
+        case 0x8f784d8: return 0x96dde78;
+        case 0x8f78568: return 0x96ddf08;
+        case 0x43a5190: return 0x4554390;
+        case 0x2227b80: return 0x221e060;
+        case 0x91b7a08: return 0x996c188;
+        case 0x1067800: return 0xff9280;
+        case 0x2ffe3b0: return 0x30b10f0;
+        case 0x4945b0: return 0x441bf0;
+        case 0x4944b0: return 0x441af0;
+        case 0x494920: return 0x441f60;
+        case 0x19cb900: return 0x1922800;
+        case 0x2fd2b0: return 0x2c2b80;
+        case 0x74ab8d8: return 0x7b41824;
+        case 0x74ac908: return 0x7b42440;
+        case 0x74ac930: return 0x7b42468;
+        case 0x90b60: return 0x85d80;
+        case 0x2227fa0: return 0x221f0b0;
+        case 0xee95f0: return 0xea8150;
+        case 0x51420: return 0x27ac0;
+        case 0x8edb0: return 0x83f60;
+        case 0x356dd0: return 0x324ee0;
+        case 0x10e390: return 0x76c990;
+        case 0x2ba5330: return 0x2c4a010;
+        case 0x2ba7940: return 0x2c4c760;
+        case 0xe5c720: return 0xe1ed20;
+        case 0x5240720: return 0x5629fa0;
+        case 0x97ca198: return 0xa010708;
+        case 0x8dfb4b8: return 0x95aac10;
+        case 0x6be0020: return 0x717fdd0;
+        case 0x9af9078: return 0xa365458;
+        case 0x2f267d0: return 0x2fdb020;
+        case 0x90daeb8: return 0x98946f8;
+        case 0x29eb500: return 0x2a60170;
+        case 0x1bfb1c0: return 0x1b58b90;
+        case 0x90daff8: return 0x9894838;
+        case 0x4e6360: return 0x4b1a60;
+        case 0x5309c0: return 0x502360;
+        case 0xe7a8e0: return 0xe3d720;
+        case 0x7a60: return 0x5880;
+        case 0x857a0: return 0x7ab30;
+        case 0x9b5d0: return 0x901a0;
+        case 0x9f4b0: return 0x94180;
+        case 0x389830: return 0x370ec0;
+        case 0x57fe90: return 0x552650;
+        case 0x22d8390: return 0x23639a0;
+        case 0x3d9d990: return 0x3ee32d0;
+        case 0x2bab360: return 0x2c50140;
+        case 0x8e53718: return 0x9602f28;
+        case 0x17c5260: return 0x1760320;
+        case 0x1c50f0: return 0xa88df0;
+        case 0x1a5fc50: return 0x19a6400;
+        case 0xe9e920: return 0xe61890;
+        case 0x3995970: return 0x39f6af0;
+        case 0x3981a30: return 0x39c3fa0;
+        case 0x950a548: return 0x9cf7a78;
+        case 0x90d8088: return 0x98917f8;
+        case 0x8d9f958: return 0x96874c8;
+        case 0x8d9f8c8: return 0x9686fb8;
+        case 0x8d9e9a8: return 0x9683068;
+        case 0xa58dd0: return 0xa92ae0;
+        case 0x1aee40: return 0xaafa0;
+        case 0x54b0425: return 0x587f3b5;
+        case 0x54b07e5: return 0x587f775;
+        case 0x45d10: return 0x1c260;
+        case 0x469a0: return 0x1cef0;
+        case 0x47220: return 0x1d860;
+        case 0x47310: return 0x1d950;
+        case 0x2fb010: return 0x2c0b40;
+        case 0x36c740: return 0x33b2e0;
+        case 0x36f930: return 0x33e220;
+        case 0xb912690: return 0xc2654f8;
+        case 0x8d804e8: return 0x94d64f8;
+        case 0x8dfe2f8: return 0x95adbf8;
+        case 0x74ab89c: return 0x7b417e8;
+        case 0x74ab8e0: return 0x7b4182c;
+        case 0x88ad0: return 0x7de50;
+        case 0x6f4c70: return 0x6d01c0;
+        case 0x6f4d90: return 0x6d02e0;
+        case 0x8e53588: return 0x9602d98;
+        case 0x178f100: return 0x1729560;
+        case 0x17b9010: return 0x17513e0;
+        case 0x54b02f0: return 0x587f280;
+        default: return 0;
+    }}
     if (profile == 1) return legacy;
     if (profile == 4) {
         switch (legacy) {
@@ -860,7 +966,7 @@ static uintptr_t core_moments_address(uintptr_t base, uintptr_t rva) {
 // article navigation is enabled for profile 5.
 static bool core_operation_supported(uint32_t operation){
     const LONG profile=InterlockedCompareExchange(&core_profile_id,0,0);
-    if(profile==15)return (operation>=1&&operation<=62)||operation==70||operation==71;
+    if(profile==15||profile==16)return (operation>=1&&operation<=62)||operation==70||operation==71;
     if(profile==1)return operation>=1&&operation<=71;
     if(profile==14)return operation>=1&&operation<=71&&operation!=69;
     if(profile==5)return operation>=1&&operation<=71&&operation!=69;
