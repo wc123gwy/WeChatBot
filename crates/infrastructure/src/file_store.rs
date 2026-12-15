@@ -7,6 +7,12 @@ use werc_domain::{
     media::MAX_ACCOUNT_ASSET_BYTES,
 };
 
+pub(crate) enum ReceivedKind {
+    Image,
+    File,
+    Voice,
+}
+
 impl SqliteRepository {
     pub(crate) fn save_file_store(&self, data: &ProtectedFile) -> AppResult<()> {
         self.save_file_store_inner(data, None)
@@ -37,21 +43,13 @@ impl SqliteRepository {
         data: &ProtectedFile,
         binding: Option<&werc_domain::received_media::ReceivedImageBinding<'_>>,
     ) -> AppResult<()> {
-        self.save_file_store_kind(data, binding, false)
-    }
-    pub(crate) fn save_file_store_kind(
-        &self,
-        data: &ProtectedFile,
-        binding: Option<&werc_domain::received_media::ReceivedImageBinding<'_>>,
-        ordinary_file: bool,
-    ) -> AppResult<()> {
-        self.save_file_checked_store(data, binding, ordinary_file, None)
+        self.save_file_checked_store(data, binding, ReceivedKind::Image, None)
     }
     pub(crate) fn save_file_checked_store(
         &self,
         data: &ProtectedFile,
         binding: Option<&werc_domain::received_media::ReceivedImageBinding<'_>>,
-        ordinary_file: bool,
+        kind: ReceivedKind,
         expected: Option<(i64, i64)>,
     ) -> AppResult<()> {
         let mut c = self.connection()?;
@@ -100,7 +98,13 @@ impl SqliteRepository {
         }
         Self::insert_file_asset(&tx, data)?;
         if let Some(binding) = binding {
-            tx.execute(if ordinary_file { "INSERT INTO received_file_assets(account_id,observation_id,asset_id,proof) VALUES(?1,?2,?3,?4)" } else { "INSERT INTO received_image_assets(account_id,observation_id,asset_id,proof) VALUES(?1,?2,?3,?4)" },params![data.asset.account_id,binding.observation_id,data.asset.id,binding.proof]).map_err(|_|AppError::new("RECEIVED_MEDIA_CONFLICT","媒体观测已保存或已变化；未覆盖"))?;
+            let insert = match kind {
+                ReceivedKind::File => "INSERT INTO received_file_assets(account_id,observation_id,asset_id,proof) VALUES(?1,?2,?3,?4)",
+                ReceivedKind::Image => "INSERT INTO received_image_assets(account_id,observation_id,asset_id,proof) VALUES(?1,?2,?3,?4)",
+                ReceivedKind::Voice => "INSERT INTO received_voice_assets(account_id,observation_id,asset_id,proof) VALUES(?1,?2,?3,?4)",
+            };
+            tx.execute(insert, params![data.asset.account_id, binding.observation_id, data.asset.id, binding.proof])
+                .map_err(|_| AppError::new("RECEIVED_MEDIA_CONFLICT", "媒体观测已保存或已变化，未覆盖"))?;
         }
         tx.execute("INSERT INTO events(account_id,event_type,occurred_at,payload) VALUES (?1,'file.uploaded',?2,?3)", params![data.asset.account_id, now, serde_json::json!({"asset_id":data.asset.id,"size":data.asset.size,"sent":false}).to_string()]).map_err(|_| AppError::internal())?;
         tx.commit().map_err(|_| AppError::internal())

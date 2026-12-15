@@ -59,6 +59,7 @@ mod receive_author;
 mod received_emoticon;
 mod received_media;
 mod received_video;
+mod received_voice;
 pub mod recipients;
 mod recovery;
 mod recovery_multi;

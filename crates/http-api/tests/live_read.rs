@@ -2491,6 +2491,79 @@ fn owned_voice_wav() -> Vec<u8> {
     wav.extend_from_slice(&[0x35; 640]);
     wav
 }
+fn observed_group_voice(f: &Fixture, id: &str) -> i64 {
+    use werc_domain::receive::{ReceivedRoute, ReceivedText};
+    *f.reader.quote_observation.lock().unwrap() = Some((
+        ReceivedRoute {
+            sender: "owned-a@chatroom".into(),
+            receiver: "owned".into(),
+            conversation: "owned-a@chatroom".into(),
+        },
+        ReceivedText {
+            sequence: 1,
+            native_message_id: id.into(),
+            text: String::new(),
+            message_type: 34,
+            metadata: Some("<msg><voicemsg /></msg>".into()),
+        },
+    ));
+    f.app.receive_once_local(&f.account).unwrap();
+    f.app.received_texts_local(&f.account, 0, 1).unwrap()[0].position
+}
+
+#[test]
+fn received_voice_recovers_only_exact_group_audio_and_reuses_the_encrypted_cache() {
+    let f = Fixture::new();
+    let position = observed_group_voice(&f, "9007199254741242");
+    let gap = f.repo.receive_cursor(&f.account).unwrap();
+    let read = || f.app.receive_voice_local(&f.account, position, "owned-voice-read-0001");
+    assert_eq!(read().err().unwrap().code, "LIVE_VOICE_SOURCE_REQUIRED");
+    f.prepare().unwrap();
+    assert_eq!(read().err().unwrap().code, "LIVE_VOICE_ANCHOR_INVALID");
+    assert!(f.reader.last_voice.lock().unwrap().is_none());
+    f.reader.voice.store(true, Ordering::SeqCst);
+    f.reader.voice_missing.store(true, Ordering::SeqCst);
+    assert_eq!(read().err().unwrap().code, "LIVE_VOICE_NOT_CACHED");
+    assert!(f.app.received_voice_file_asset_local(&f.account, position).unwrap().is_none());
+    f.reader.voice_missing.store(false, Ordering::SeqCst);
+    let asset = read().unwrap();
+    assert_eq!(f.reader.last_voice.lock().unwrap().as_ref().unwrap().0, "owned-a@chatroom");
+    let reads = f.reader.reads.load(Ordering::SeqCst);
+    assert_eq!(read().unwrap().id, asset.id);
+    assert_eq!(f.reader.reads.load(Ordering::SeqCst), reads);
+    assert_eq!(f.app.received_voice_preview_local(&f.account, position).unwrap().as_slice(), owned_voice_wav());
+    let text = f.app.transcribe_local(
+        &f.account, &werc_domain::asr::AudioSource::Received { position },
+        "owned", "zh", "owned-voice-transcript-0001",
+    ).unwrap();
+    assert_eq!(text.text, "自动化测试");
+    assert!(f.repo.sends(&f.account).unwrap().is_empty());
+    assert_eq!(f.repo.receive_cursor(&f.account).unwrap(), gap);
+}
+
+#[test]
+fn received_voice_rejects_unmatched_id_cancellation_and_login_change() {
+    for (id, expected) in [
+        ("0", "LIVE_VOICE_ANCHOR_INVALID"),
+        ("9007199254741243", "LIVE_VOICE_MESSAGE_PENDING"),
+        ("9007199254741242", "RECEIVE_CONTEXT_CHANGED"),
+    ] {
+        let f = Fixture::new();
+        let position = observed_group_voice(&f, id);
+        f.reader.voice.store(true, Ordering::SeqCst);
+        f.prepare().unwrap();
+        let request = "owned-voice-receive-0002";
+        if id == "9007199254741242" {
+            f.app.cancel_browse_local(request).unwrap();
+            assert_eq!(f.app.receive_voice_local(&f.account, position, request).err().unwrap().code, "QUERY_CANCELED");
+            f.reader.change.store(true, Ordering::SeqCst);
+        }
+        assert_eq!(f.app.receive_voice_local(&f.account, position, request).err().unwrap().code, expected);
+        assert!(f.reader.last_voice.lock().unwrap().is_none());
+        assert!(f.app.received_voice_file_asset_local(&f.account, position).unwrap().is_none());
+    }
+}
+
 #[test]
 fn live_voice_is_encrypted_and_survives_closed_store_reopen_without_sending_or_closing_gap() {
     let f = Fixture::new();

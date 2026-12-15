@@ -222,12 +222,10 @@ pub fn inspect_root(path: &Path) -> AppResult<DataSourceCatalog> {
     Ok(catalog)
 }
 
-pub fn discover() -> AppResult<DataSourceCatalog> {
-    let documents = documents_directory()?;
+fn discover_roots(roots: impl IntoIterator<Item = PathBuf>) -> AppResult<DataSourceCatalog> {
     let mut catalog = DataSourceCatalog::default();
     let mut sources = BTreeMap::new();
-    for name in ["xwechat_files", "WeChat Files"] {
-        let root = documents.join(name);
+    for root in roots {
         catalog.roots_checked += 1;
         if std::fs::symlink_metadata(&root).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
         {
@@ -246,6 +244,17 @@ pub fn discover() -> AppResult<DataSourceCatalog> {
     catalog.sources = sources.into_values().collect();
     catalog.warnings.truncate(32);
     Ok(catalog)
+}
+
+pub fn discover() -> AppResult<DataSourceCatalog> {
+    let documents = documents_directory()?;
+    let mut roots = vec![documents.join("xwechat_files"), documents.join("WeChat Files")];
+    #[cfg(windows)]
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        let profile = PathBuf::from(profile);
+        roots.extend([profile.join("xwechat_files"), profile.join("WeChat Files")]);
+    }
+    discover_roots(roots)
 }
 #[cfg(windows)]
 fn documents_directory() -> AppResult<PathBuf> {
@@ -340,5 +349,40 @@ mod tests {
                 .all(|s| s.databases[0].category == "sessions")
         );
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn discovers_profile_root_xwechat_files_source() {
+        let root = std::env::temp_dir().join(format!(
+            "werc-profile-source-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let account = root
+            .join("profile")
+            .join("xwechat_files")
+            .join("wxid_test");
+        let messages = account.join("db_storage").join("message");
+        std::fs::create_dir_all(&messages).unwrap();
+        std::fs::write(messages.join("message_0.db"), b"synthetic metadata only").unwrap();
+        std::fs::write(messages.join("message_0.db-wal"), b"synthetic wal metadata").unwrap();
+
+        let catalog = discover_roots([
+            root.join("profile").join("Documents").join("xwechat_files"),
+            root.join("profile").join("Documents").join("WeChat Files"),
+            root.join("profile").join("xwechat_files"),
+            root.join("profile").join("WeChat Files"),
+        ])
+        .unwrap();
+
+        assert_eq!(catalog.sources.len(), 1);
+        assert_eq!(catalog.sources[0].account_directory, account.to_str().unwrap());
+        assert!(catalog.sources[0].databases.iter().any(|database| {
+            database.relative_path == "db_storage/message/message_0.db" && database.wal_present
+        }));
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

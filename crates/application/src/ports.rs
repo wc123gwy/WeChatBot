@@ -148,6 +148,12 @@ pub trait Repository: Send + Sync {
         account: &str,
         observation_id: &str,
     ) -> AppResult<Option<werc_domain::received_media::ReceivedImageLink>>;
+    fn save_received_voice(
+        &self,
+        asset: &werc_domain::file::ProtectedFile,
+        binding: &werc_domain::received_media::ReceivedImageBinding<'_>,
+        key_revision: i64,
+    ) -> AppResult<()>;
     fn received_image_link(
         &self,
         account: &str,

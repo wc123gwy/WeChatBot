@@ -123,11 +123,11 @@ impl Application {
         }))
     }
 
-    pub fn received_voice_file_asset_local(
+    pub(crate) fn received_voice_observation(
         &self,
         account: &str,
         position: i64,
-    ) -> AppResult<Option<FileAsset>> {
+    ) -> AppResult<werc_domain::receive::ReceivedTextPayload> {
         if position < 1 {
             return Err(AppError::new("INVALID_ARGUMENT", "观测位置无效"));
         }
@@ -140,9 +140,24 @@ impl Application {
         if row.payload.message.message_type != 34 {
             return Err(AppError::new("RECEIVED_MEDIA_INVALID", "此观测不是语音"));
         }
+        Ok(row.payload)
+    }
+    pub fn received_voice_file_asset_local(
+        &self,
+        account: &str,
+        position: i64,
+    ) -> AppResult<Option<FileAsset>> {
+        let observation = self.received_voice_observation(account, position)?;
+        self.cached_voice_file(account, &observation.id)
+    }
+    pub(crate) fn cached_voice_file(
+        &self,
+        account: &str,
+        observation_id: &str,
+    ) -> AppResult<Option<FileAsset>> {
         let Some(link) = self
             .repository
-            .received_voice_link(account, &row.payload.id)?
+            .received_voice_link(account, observation_id)?
         else {
             return Ok(None);
         };
@@ -153,7 +168,7 @@ impl Application {
                 != self.send_digest(
                     account,
                     "received-voice-link",
-                    &(&row.payload.id, &asset.id, &asset.sha256),
+                    &(observation_id, &asset.id, &asset.sha256),
                 )?
         {
             return Err(AppError::new(
@@ -171,7 +186,7 @@ impl Application {
         let asset = self
             .received_voice_file_asset_local(account, position)?
             .ok_or_else(|| {
-                AppError::new("RECEIVED_MEDIA_NOT_FOUND", "没有保存内联语音或缓存已过期")
+                AppError::new("RECEIVED_MEDIA_NOT_FOUND", "语音未缓存或已过期，请重新读取")
             })?;
         let mut file = self.decrypt_file_local(account, &asset.id)?;
         if file.file_name != "received-voice.silk" || file.bytes.len() > 262144 {

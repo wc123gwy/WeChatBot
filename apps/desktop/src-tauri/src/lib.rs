@@ -1099,6 +1099,7 @@ pub fn run() {
                 native::native_received_emoticon_read,
                 native::export_emoticon_content,
                 native::native_received_voice_asset,
+                native::native_received_voice_read,
                 native::native_received_voice_preview,
                 native::native_received_image_download,
                 native::native_received_image_preview,

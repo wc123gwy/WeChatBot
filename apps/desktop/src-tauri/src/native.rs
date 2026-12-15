@@ -722,6 +722,18 @@ pub(super) async fn native_received_voice_asset(
     .await
 }
 #[tauri::command]
+pub(super) async fn native_received_voice_read(
+    state: State<'_, DesktopState>,
+    account_id: String,
+    position: i64,
+    request_id: String,
+) -> Result<werc_domain::file::FileAsset, AppError> {
+    run_local(state, move |app| {
+        app.receive_voice_local(&account_id, position, &request_id)
+    })
+    .await
+}
+#[tauri::command]
 pub(super) async fn native_received_voice_preview(
     state: State<'_, DesktopState>,
     account_id: String,

@@ -292,7 +292,7 @@ impl Repository for SqliteRepository {
         file: &werc_domain::file::ProtectedFile,
         binding: &werc_domain::received_media::ReceivedImageBinding<'_>,
     ) -> AppResult<()> {
-        self.save_file_store_kind(file, Some(binding), true)
+        self.save_file_checked_store(file, Some(binding), file_store::ReceivedKind::File, None)
     }
 
     fn received_voice_link(
@@ -301,6 +301,19 @@ impl Repository for SqliteRepository {
         observation_id: &str,
     ) -> AppResult<Option<werc_domain::received_media::ReceivedImageLink>> {
         self.received_voice_link_store(account, observation_id)
+    }
+    fn save_received_voice(
+        &self,
+        asset: &werc_domain::file::ProtectedFile,
+        binding: &werc_domain::received_media::ReceivedImageBinding<'_>,
+        key_revision: i64,
+    ) -> AppResult<()> {
+        self.save_file_checked_store(
+            asset,
+            Some(binding),
+            file_store::ReceivedKind::Voice,
+            Some((binding.connection_revision, key_revision)),
+        )
     }
     fn received_image_link(
         &self,
@@ -337,7 +350,7 @@ impl Repository for SqliteRepository {
         self.save_file_checked_store(
             asset,
             Some(binding),
-            true,
+            file_store::ReceivedKind::File,
             Some((binding.connection_revision, key_revision)),
         )
     }
@@ -347,7 +360,9 @@ impl Repository for SqliteRepository {
         revision: i64,
         key_revision: i64,
     ) -> AppResult<()> {
-        self.save_file_checked_store(asset, None, false, Some((revision, key_revision)))
+        self.save_file_checked_store(
+            asset, None, file_store::ReceivedKind::File, Some((revision, key_revision)),
+        )
     }
     fn save_file(&self, asset: &werc_domain::file::ProtectedFile) -> AppResult<()> {
         self.save_file_store(asset)
