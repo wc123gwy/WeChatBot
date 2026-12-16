@@ -3,7 +3,11 @@
 Windows 本机微信工具，支持桌面操作与 Bot 接入。  
 A local WeChat companion for Windows, with a desktop app and bot integration.
 
-[下载 / Download](https://github.com/RulerCor/WeRC/releases/latest) · 安装版 / Installer · 便携版 / Portable
+[下载 Windows x64 安装包 / Download for Windows x64](https://github.com/wc123gwy/WeChatBot/releases)
+
+本仓库提供 [WeRC](https://github.com/RulerCor/WeRC) 的非官方修改版。请在发布页的 **Assets** 中下载文件名以 `x64-setup.exe` 结尾的安装包。
+
+This is a modified, unofficial build of WeRC. Under **Assets**, download the installer ending in `x64-setup.exe`.
 
 ![WeRC 的 Bot 接入界面（示例账号） / WeRC bot integration screen with a demo account](media/werc-desktop.png)
 
