@@ -78,6 +78,31 @@ pub(super) fn start(
             }
         }
     }));
+    let voice_application = application.clone();
+    let voice_events = events.clone();
+    jobs.push(runtime.spawn(async move {
+        loop {
+            let worker = voice_application.clone();
+            let events = voice_events.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                let Ok(_work) = worker.begin_background_work() else {
+                    return Ok(false);
+                };
+                let Some(account) = worker.current_connection_local()?.account_id else {
+                    return Ok(false);
+                };
+                let result = worker.step_auto_voice_local(&account);
+                if let Err(error) = &result {
+                    events(WorkerEvent::Error("voice-cache", error));
+                }
+                result
+            })
+            .await;
+            if !matches!(result, Ok(Ok(true))) {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+        }
+    }));
     let receiver_application = application.clone();
     let receive_events = events.clone();
     jobs.push(runtime.spawn(async move {

@@ -24,6 +24,22 @@ export function ReceivedVoice({accountId,position,connected}:{accountId:string;p
       objectUrl.current='';
     };
   },[accountId,position]);
+  // The background worker caches new voices; show the result without a click.
+  useEffect(()=>{
+    if(saved!==false||!connected||busy)return;
+    let active=true,checks=0,timer:ReturnType<typeof setTimeout>;
+    const check=()=>{
+      timer=setTimeout(()=>{
+        void command<FileAsset|null>('native_received_voice_asset',{accountId,position}).then(asset=>{
+          if(!active)return;
+          if(asset){setError('');setSaved(true);}
+          else if(++checks<60)check();
+        },()=>{});
+      },checks<20?2000:15000);
+    };
+    check();
+    return()=>{active=false;clearTimeout(timer);};
+  },[accountId,position,connected,saved,busy]);
 
   async function prepare() {
     if(busy||saved===null)return;
@@ -76,7 +92,7 @@ export function ReceivedVoice({accountId,position,connected}:{accountId:string;p
     {url?<><audio ref={audio} controls preload="metadata" src={url} aria-label="收到的语音" style={{display:'block',maxWidth:'100%'}}/><button className="button" onClick={close}>收起语音</button></>
       :<button className="button" disabled={busy||saved===null} onClick={()=>void prepare()}>{label}</button>}
     {reading&&<button className="button" onClick={cancel}>取消读取</button>}
-    {saved===false&&!busy&&!error&&<span className="field">{connected?'尚无缓存。点击读取电脑微信中的这条语音，成功后可播放和转写。':'请在“当前微信”连接原账号后读取语音。'}</span>}
+    {saved===false&&!busy&&!error&&<span className="field">{connected?'正在自动缓存语音，完成后可播放和转写。也可以点击立即读取。':'请在“当前微信”连接原账号后读取语音。'}</span>}
     {saved&&<span className="field">本机加密缓存 24 小时 · 可直接转写</span>}
     {saved&&<Transcription accountId={accountId} source={{kind:'received',position}} disabled={busy}/>}
     {error&&<p className="error-notice" role="alert">{error}</p>}

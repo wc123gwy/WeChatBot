@@ -1,6 +1,7 @@
 pub mod article_jobs;
 pub mod articles;
 mod asr;
+mod auto_voice;
 pub mod backfill;
 pub mod capture_social;
 pub mod capture_timeline;
@@ -156,6 +157,7 @@ pub struct Application {
     moment_preservation_guard: std::sync::Mutex<()>,
     backfill_discovery: std::sync::Mutex<backfill::DiscoveryState>,
     received_media_guard: std::sync::Mutex<()>,
+    auto_voice: std::sync::Mutex<auto_voice::AutoVoiceQueue>,
     conversation_result: std::sync::Mutex<Option<live_conversation::ConversationResult>>,
     conversation_generation: std::sync::atomic::AtomicU64,
     multi_conversation_result:
@@ -194,6 +196,7 @@ impl Application {
             moment_preservation_guard: std::sync::Mutex::new(()),
             backfill_discovery: std::sync::Mutex::new(Default::default()),
             received_media_guard: std::sync::Mutex::new(()),
+            auto_voice: std::sync::Mutex::new(Default::default()),
             conversation_result: std::sync::Mutex::new(None),
             conversation_generation: std::sync::atomic::AtomicU64::new(0),
             multi_conversation_result: std::sync::Mutex::new(None),

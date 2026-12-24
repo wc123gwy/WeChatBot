@@ -32,6 +32,7 @@ fn valid_stage(stage: &str) -> bool {
             | "desktop"
             | "asr"
             | "screen-capture"
+            | "voice-cache"
     )
 }
 #[derive(Serialize)]

@@ -2542,6 +2542,35 @@ fn received_voice_recovers_only_exact_group_audio_and_reuses_the_encrypted_cache
 }
 
 #[test]
+fn received_voice_is_cached_automatically_without_a_manual_read() {
+    let f = Fixture::new();
+    assert!(!f.app.step_auto_voice_local(&f.account).unwrap());
+    let position = observed_group_voice(&f, "9007199254741242");
+    f.prepare().unwrap();
+    f.reader.voice.store(true, Ordering::SeqCst);
+    assert!(f.app.step_auto_voice_local(&f.account).unwrap());
+    assert!(f.app.received_voice_file_asset_local(&f.account, position).unwrap().is_some());
+    assert_eq!(f.app.received_voice_preview_local(&f.account, position).unwrap().as_slice(), owned_voice_wav());
+    assert!(!f.app.step_auto_voice_local(&f.account).unwrap());
+    assert!(f.repo.sends(&f.account).unwrap().is_empty());
+}
+
+#[test]
+fn automatic_voice_cache_retries_audio_that_wechat_has_not_downloaded() {
+    let f = Fixture::new();
+    let position = observed_group_voice(&f, "9007199254741242");
+    f.prepare().unwrap();
+    f.reader.voice.store(true, Ordering::SeqCst);
+    f.reader.voice_missing.store(true, Ordering::SeqCst);
+    assert!(!f.app.step_auto_voice_local(&f.account).unwrap());
+    assert!(f.app.received_voice_file_asset_local(&f.account, position).unwrap().is_none());
+    f.reader.voice_missing.store(false, Ordering::SeqCst);
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    assert!(f.app.step_auto_voice_local(&f.account).unwrap());
+    assert!(f.app.received_voice_file_asset_local(&f.account, position).unwrap().is_some());
+}
+
+#[test]
 fn received_voice_rejects_unmatched_id_cancellation_and_login_change() {
     for (id, expected) in [
         ("0", "LIVE_VOICE_ANCHOR_INVALID"),
