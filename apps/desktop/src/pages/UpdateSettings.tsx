@@ -18,14 +18,14 @@ export function UpdateSettings(){
   async function act(name:string){setBusy(true);setError('');setConfirm(false);try{setStatus(await command<UpdateStatus>(name));}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}}
   const active=busy||['checking','downloading','installing'].includes(status?.phase??'');
   return <details className="panel"><summary>应用更新</summary>
-    <div className="section-title"><h3>版本 {status?.current_version??'—'} <HelpTip label="应用更新说明">WeRC 从 GitHub 自动检查、下载和安装更新。发送任务结束后会自动重启。</HelpTip></h3><span className="state-tag" role="status">{status&&!status.configured?'仅手动更新':labels[status?.phase??'idle']??status?.phase}</span></div>
+    <div className="section-title"><h3>版本 {status?.current_version??'—'} <HelpTip label="应用更新说明">此修改版不会自动更新，请从本仓库的 GitHub 发布页下载安装包手动升级。</HelpTip></h3><span className="state-tag" role="status">{status&&!status.configured?'仅手动更新':labels[status?.phase??'idle']??status?.phase}</span></div>
     {status&&!status.configured&&<p className="field">请从 GitHub 发布页下载新版。</p>}
     {status?.version&&<p>可用版本：{status.version}</p>}
     {status?.notes&&<details><summary>版本说明</summary><p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{status.notes}</p></details>}
     {status?.phase==='downloading'&&<div role="status"><progress aria-label="更新下载进度" value={status.total_bytes?status.downloaded_bytes:undefined} max={status.total_bytes??undefined}/><span> {(status.downloaded_bytes/1048576).toFixed(1)} MiB{status.total_bytes?` / ${(status.total_bytes/1048576).toFixed(1)} MiB`:''}</span></div>}
     {(error||status?.error)&&<p role="alert">{error||status?.error?.message}</p>}
     <div className="actions">
-      <button className="button" disabled={!desktopAvailable||!status?.configured||active} onClick={()=>void act('check_for_update')}>检查更新</button>
+      {status?.configured&&<button className="button" disabled={!desktopAvailable||active} onClick={()=>void act('check_for_update')}>检查更新</button>}
       {status?.version&&status.phase!=='ready'&&<button className="button" disabled={!desktopAvailable||active} onClick={()=>void act('download_update')}>{['failed','canceled'].includes(status.phase)?'重新下载':'下载更新'}</button>}
       {status?.phase==='downloading'&&<button className="button" disabled={busy} onClick={()=>void act('cancel_update_download')}>取消下载</button>}
       {status?.phase==='ready'&&<button className="button primary" disabled={busy} onClick={()=>setConfirm(true)}>安装更新…</button>}

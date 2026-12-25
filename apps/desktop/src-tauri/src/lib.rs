@@ -849,7 +849,7 @@ pub fn run() {
                 let ready = result.is_ok();
                 handle.state::<startup::Startup>().finish(result);
                 if ready && !supervised {
-                    updates::start_automatic(handle);
+                    updates::report_previous_update(handle);
                 }
             });
             Ok(())

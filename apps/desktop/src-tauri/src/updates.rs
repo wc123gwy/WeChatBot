@@ -7,9 +7,12 @@ use werc_domain::AppResult;
 #[path = "portable_update.rs"]
 mod portable;
 
-const RELEASE_PAGE: &str = "https://github.com/RulerCor/WeRC/releases";
+/// 本仓库是修改版，在线更新必须保持关闭，否则会被原作者的安装包覆盖。
+/// 要重新启用，需先有自己的签名密钥（updater.pub）和 latest.json 发布流程。
+const ONLINE_UPDATE_ENABLED: bool = false;
+const RELEASE_PAGE: &str = "https://github.com/wc123gwy/WeChatBot/releases";
 const UPDATE_ENDPOINT: &str =
-    "https://github.com/RulerCor/WeRC/releases/latest/download/latest.json";
+    "https://github.com/wc123gwy/WeChatBot/releases/latest/download/latest.json";
 const MAX_PACKAGE_BYTES: u64 = 512 * 1024 * 1024;
 
 #[derive(Clone, Serialize)]
@@ -76,6 +79,9 @@ fn https(value: &str) -> AppResult<reqwest::Url> {
     Ok(url)
 }
 fn update_target() -> Option<&'static str> {
+    if !ONLINE_UPDATE_ENABLED {
+        return None;
+    }
     if !cfg!(all(
         windows,
         target_arch = "x86_64",
@@ -131,40 +137,11 @@ fn portable_update_notice(app: &tauri::AppHandle) -> Option<AppError> {
     Some(error("UPDATE_STARTUP_FAILED", message))
 }
 
-/// Run independently of the WebView so updates work while WeRC is in the tray.
-pub(super) fn start_automatic(app: tauri::AppHandle) {
+/// 只提示旧便携版更新遗留的失败记录；本修改版不在后台检查、下载或安装更新。
+pub(super) fn report_previous_update(app: tauri::AppHandle) {
     if let Some(notice) = portable_update_notice(&app) {
         let _ = app.state::<Updates>().failed(notice);
-        return;
     }
-    if update_target().is_none() {
-        return;
-    }
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(30)).await;
-        loop {
-            let Ok(status) = app.state::<Updates>().status() else {
-                break;
-            };
-            let delay = match status.phase.as_str() {
-                "available" => {
-                    let _ = download_update(app.clone(), app.state()).await;
-                    5
-                }
-                "ready" => match install_update(app.clone(), app.state()).await {
-                    Err(e) if e.code == "UPDATE_TASKS_ACTIVE" => 60,
-                    _ => 6 * 60 * 60,
-                },
-                "checking" | "downloading" | "installing" => 5,
-                _ => match check_for_update(app.clone(), app.state()).await {
-                    Ok(next) if next.phase == "available" => 1,
-                    Err(e) if e.code == "BUSY" => 5,
-                    _ => 6 * 60 * 60,
-                },
-            };
-            tokio::time::sleep(Duration::from_secs(delay)).await;
-        }
-    });
 }
 fn busy(status: &UpdateStatus) -> bool {
     matches!(
@@ -240,8 +217,12 @@ pub(super) async fn check_for_update(
     app: tauri::AppHandle,
     state: State<'_, Updates>,
 ) -> AppResult<UpdateStatus> {
-    let target = update_target()
-        .ok_or_else(|| error("UPDATE_NOT_CONFIGURED", "当前程序目录不支持自动更新"))?;
+    let target = update_target().ok_or_else(|| {
+        error(
+            "UPDATE_NOT_CONFIGURED",
+            "此版本已关闭在线更新，请从发布页手动下载安装",
+        )
+    })?;
     let endpoint = https(UPDATE_ENDPOINT)?;
     {
         let mut inner = state.0.lock().map_err(|_| AppError::internal())?;
@@ -275,7 +256,7 @@ pub(super) async fn check_for_update(
             let url = &u.download_url;
             url.scheme() != "https"
                 || url.host_str() != Some("github.com")
-                || !url.path().starts_with("/RulerCor/WeRC/releases/download/")
+                || !url.path().starts_with("/wc123gwy/WeChatBot/releases/download/")
         }) {
             return Err(error(
                 "UPDATE_SOURCE_INVALID",
@@ -540,6 +521,11 @@ mod tests {
         ] {
             assert!(https(value).is_err(), "{value}");
         }
+    }
+    #[test]
+    fn online_update_stays_disabled() {
+        assert!(update_target().is_none());
+        assert!(!UpdateStatus::default().configured);
     }
     #[test]
     fn unconfigured_update_does_not_claim_up_to_date() {

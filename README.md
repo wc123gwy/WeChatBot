@@ -17,7 +17,7 @@ This is a modified, unofficial build of WeRC. Under **Assets**, download the ins
 - 离线归档、语音转写。 / Offline archives and voice transcription.
 - 本机 HTTP API 与 MCP；附离线 API 文档。 / Local HTTP API and MCP, with offline API docs.
 - 第三方 Windows 前端可托管官方服务（v1.2.15 起）。 / Third-party Windows frontends can manage the official service (v1.2.15+).
-- 从 GitHub Release 自动更新（v1.2.6 起）。 / Automatic updates from GitHub Releases (v1.2.6+).
+- 不会自动更新，新版请从本仓库发布页手动下载。 / No automatic updates; download new versions from this repository's releases.
 
 ## 兼容性 / Compatibility
 
